@@ -1,4 +1,4 @@
-import type { Me } from '@mars/shared';
+import { hasPermission, type Me } from '@mars/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +9,7 @@ import { FirstPasswordScreen, LoginScreen } from './screens/AuthScreens';
 import { HomeScreen } from './screens/Home';
 import { JournalScreen } from './screens/Journal';
 import { ProfileScreen } from './screens/Profile';
+import { ClientsScreen, type ClientsPanel } from './screens/clients/ClientsScreen';
 import { StaffScreen, type StaffPanel } from './screens/Staff';
 import { Shell, useScreen } from './Shell';
 import { errorText } from './ui';
@@ -17,10 +18,16 @@ function Workspace({ me }: { me: Me }) {
   const { t } = useTranslation();
   const [screen, go] = useScreen(me);
   const [staffPanel, setStaffPanel] = useState<StaffPanel>({ kind: 'none' });
+  const [clientsPanel, setClientsPanel] = useState<ClientsPanel>({ kind: 'none' });
   const title = t(`nav.${screen}`);
 
   const action =
-    screen === 'staff' ? (
+    screen === 'clients' ? (
+      <button type="button" className="btn primary" onClick={() => setClientsPanel({ kind: 'create' })}>
+        <Icon name="userplus" />
+        <span className="lbl">{hasPermission(me, 'clients.all') ? t('clients.add') : t('clients.addRequest')}</span>
+      </button>
+    ) : screen === 'staff' ? (
       <button type="button" className="btn primary" onClick={() => setStaffPanel({ kind: 'create' })}>
         <Icon name="userplus" />
         <span className="lbl">{t('staff.add')}</span>
@@ -29,10 +36,11 @@ function Workspace({ me }: { me: Me }) {
 
   return (
     <Shell me={me} screen={screen} go={go} title={title} action={action}>
-      {screen === 'home' && <HomeScreen me={me} />}
+      {screen === 'home' && <HomeScreen me={me} go={go} />}
+      {screen === 'clients' && <ClientsScreen me={me} panel={clientsPanel} setPanel={setClientsPanel} />}
       {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
       {screen === 'journal' && <JournalScreen />}
-      {screen === 'profile' && <ProfileScreen me={me} />}
+      {screen === 'profile' && <ProfileScreen me={me} go={go} />}
     </Shell>
   );
 }

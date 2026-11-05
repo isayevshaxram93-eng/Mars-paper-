@@ -126,3 +126,6 @@ export const auditLog = pgTable(
   },
   (t) => [index('audit_log_at_idx').on(t.at), index('audit_log_object_idx').on(t.objectType, t.objectId)],
 );
+
+// Клиенты (шаг 3) — отдельным файлом, чтобы схема оставалась читаемой.
+export * from './schema.clients';

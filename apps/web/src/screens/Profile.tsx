@@ -1,14 +1,15 @@
-import type { Locale, Me } from '@mars/shared';
+import { canOpenScreen, type Locale, type Me, type Screen } from '@mars/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { setLocale } from '../i18n';
 import { Icon } from '../icons';
+import { NAV, PHONE_NAV_LIMIT } from '../Shell';
 import { ErrorNote } from '../ui';
 import { ChangePasswordForm } from './AuthScreens';
 
 /** Профиль: язык (К-4), смена пароля, выход на других устройствах (№149), выход. */
-export function ProfileScreen({ me }: { me: Me }) {
+export function ProfileScreen({ me, go }: { me: Me; go: (s: Screen) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const lang = useMutation({
@@ -26,9 +27,28 @@ export function ProfileScreen({ me }: { me: Me }) {
     },
   });
 
+  // На телефоне в нижней навигации 3 раздела; остальные доступны отсюда.
+  const more = NAV.filter((n) => canOpenScreen(me, n.screen)).slice(PHONE_NAV_LIMIT);
+
   return (
     <div className="cols">
       <div className="stack">
+        {more.length > 0 && (
+          <nav className="panel phone-only" aria-label={t('nav.label')}>
+            <ul className="items pad">
+              {more.map((n) => (
+                <li key={n.screen} className="item">
+                  <Icon name={n.icon} />
+                  <div className="item-main">
+                    <a href={'#/' + n.screen} onClick={(e) => { e.preventDefault(); go(n.screen); }}>
+                      {t('nav.' + n.screen)}
+                    </a>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
         <section className="panel" aria-labelledby="pf-me">
           <div className="pb passport">
             <h2 id="pf-me">{me.fullName}</h2>

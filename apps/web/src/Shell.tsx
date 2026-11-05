@@ -4,19 +4,23 @@ import { useTranslation } from 'react-i18next';
 import { Icon, type IconName } from './icons';
 import { LangSwitch, initials } from './ui';
 
-const NAV: Array<{ screen: Screen; icon: IconName }> = [
+export const NAV: Array<{ screen: Screen; icon: IconName }> = [
   { screen: 'home', icon: 'home' },
-  { screen: 'staff', icon: 'users' },
+  { screen: 'clients', icon: 'users' },
+  { screen: 'staff', icon: 'badge' },
   { screen: 'journal', icon: 'file' },
 ];
 
+/** На телефоне в нижней навигации не больше 4 пунктов (DESIGN.md): 3 раздела и профиль. */
+export const PHONE_NAV_LIMIT = 3;
+
 function parseHash(): Screen {
-  const s = window.location.hash.replace(/^#\/?/, '');
-  return s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
+  const s = window.location.hash.replace(/^#\/?/, '').split('?')[0];
+  return s === 'clients' || s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
 }
 
 /** Текущий раздел из адреса (#/staff). Недоступный раздел открывает «Мои дела». */
-export function useScreen(me: Me): [Screen, (s: Screen) => void] {
+export function useScreen(me: Me): [Screen, (s: Screen, query?: string) => void] {
   const [screen, setScreen] = useState<Screen>(parseHash);
   useEffect(() => {
     const on = () => {
@@ -27,8 +31,8 @@ export function useScreen(me: Me): [Screen, (s: Screen) => void] {
     return () => window.removeEventListener('hashchange', on);
   }, []);
   const allowed = canOpenScreen(me, screen) ? screen : 'home';
-  const go = (s: Screen) => {
-    window.location.hash = s === 'home' ? '/' : `/${s}`;
+  const go = (s: Screen, query?: string) => {
+    window.location.hash = (s === 'home' ? '/' : `/${s}`) + (query ? `?${query}` : '');
   };
   return [allowed, go];
 }
@@ -102,7 +106,7 @@ export function Shell({
       </main>
 
       <nav className="bnav" aria-label={t('nav.label')}>
-        {[...items, { screen: 'profile' as const, icon: 'user' as const }].map((n) => (
+        {[...items.slice(0, PHONE_NAV_LIMIT), { screen: 'profile' as const, icon: 'user' as const }].map((n) => (
           <a key={n.screen} {...link(n.screen)}>
             <Icon name={n.icon} />
             <span>{t(`nav.${n.screen}`)}</span>

@@ -5,13 +5,13 @@ import { alias } from 'drizzle-orm/pg-core';
 import type { Database } from '../db/client';
 import type { Executor } from '../db/db.types';
 import { DB } from '../db/db.tokens';
-import { auditLog, users } from '../db/schema';
+import { auditLog, clients, users } from '../db/schema';
 
 
 export interface AuditRecord {
   actorId: string | null;
   action: AuditAction;
-  objectType?: 'user';
+  objectType?: 'user' | 'client';
   objectId?: string;
   oldValues?: Record<string, unknown>;
   newValues?: Record<string, unknown>;
@@ -53,7 +53,7 @@ export class AuditService {
         action: auditLog.action,
         objectType: auditLog.objectType,
         objectId: auditLog.objectId,
-        objectName: target.fullName,
+        objectName: sql<string | null>`coalesce(${target.fullName}, ${clients.name})`,
         oldValues: auditLog.oldValues,
         newValues: auditLog.newValues,
         reason: auditLog.reason,
@@ -65,6 +65,7 @@ export class AuditService {
         target,
         and(eq(auditLog.objectType, 'user'), eq(sql`${target.id}::text`, auditLog.objectId)),
       )
+      .leftJoin(clients, and(eq(auditLog.objectType, 'client'), eq(sql`${clients.id}::text`, auditLog.objectId)))
       .where(
         and(
           opts.before ? lt(auditLog.id, Number(opts.before)) : undefined,

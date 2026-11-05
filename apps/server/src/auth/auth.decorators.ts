@@ -9,8 +9,8 @@ export const ALLOW_PW_CHANGE_KEY = 'mars:allow-password-change';
 /** Адрес открыт без входа (вход, проверка состояния). Всё остальное закрыто по умолчанию. */
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 
-/** Адрес требует права из таблицы раздела 8 ТЗ. Проверяется на сервере при каждом запросе. */
-export const RequirePermission = (permission: Permission) => SetMetadata(PERMISSION_KEY, permission);
+/** Адрес требует любого из прав таблицы раздела 8 ТЗ. Проверяется на сервере при каждом запросе. */
+export const RequirePermission = (...anyOf: Permission[]) => SetMetadata(PERMISSION_KEY, anyOf);
 
 /** Адрес доступен и тому, кто ещё не сменил временный пароль (смена пароля, выход, язык). */
 export const AllowDuringPasswordChange = () => SetMetadata(ALLOW_PW_CHANGE_KEY, true);

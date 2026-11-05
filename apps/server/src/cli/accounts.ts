@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ROLES, type Role } from '@mars/shared';
+import { ROLES, normalizeName, type Role } from '@mars/shared';
 import { eq, inArray } from 'drizzle-orm';
 import { generateTempPassword, hashPassword } from '../auth/password';
 import { loadEnv } from '../config/env';
@@ -118,10 +118,70 @@ async function testAccounts(): Promise<void> {
   }
 }
 
+/**
+ * Только для разработки: вымышленные клиенты для проверки раздела «Клиенты».
+ * Названия, телефоны и ИНН придуманы (телефоны в коде 99 000-…), настоящих данных нет.
+ */
+async function testClients(): Promise<void> {
+  const env = loadEnv();
+  if (env.NODE_ENV === 'production') throw new Error('Тестовые клиенты на рабочем сервере запрещены.');
+  const pool = createPool(env.DATABASE_URL, 1);
+  try {
+    const { rows: us } = await pool.query<{ id: string; login: string }>(
+      `select id, login from users where login in ('test.manager', 'test.chief')`,
+    );
+    const mgr = us.find((u) => u.login === 'test.manager')?.id;
+    const chief = us.find((u) => u.login === 'test.chief')?.id;
+    if (!mgr || !chief) throw new Error('Сначала создайте тестовые учётные записи: npm run test-accounts');
+    const { rows: had } = await pool.query(`select 1 from clients where phone like '99899000%' limit 1`);
+    if (had.length) {
+      console.log('Тестовые клиенты уже есть.');
+      return;
+    }
+    const names = [
+      ['Тест Принт Сервис', mgr, 5],
+      ['Пример Медиа', mgr, 41],
+      ['Демо Полиграф', mgr, 75],
+      ['Образец Упаковка', mgr, 120],
+      ['Namuna Bosmaxona', mgr, 12],
+      ['Тест Офис Снаб', chief, 3],
+      ['Demo Qogʻoz Savdo', chief, 64],
+      ['Пример Типография', chief, 95],
+    ] as const;
+    let i = 0;
+    for (const [name, manager, days] of names) {
+      i++;
+      const phone = `99899000${String(1000 + i).slice(-4)}`;
+      const { rows } = await pool.query<{ id: string }>(
+        `insert into clients (name, name_norm, phone, inn, address, status, responsible_manager_id, requested_by, decided_by,
+                              decided_at, active_since)
+         values ($1, $2, $3, $4, $5, 'active', $6, $7, $7, now(), now() - make_interval(days => $8)) returning id`,
+        [name, normalizeName(name), phone, `90000000${i}`, 'Ташкент, тестовый адрес', manager, chief, days],
+      );
+      await pool.query(`insert into client_assignments (client_id, to_manager_id, by_id) values ($1, $2, $3)`, [rows[0]!.id, manager, chief]);
+      if (i <= 3) {
+        await pool.query(
+          `insert into client_contacts (client_id, full_name, position, phone, roles) values ($1, 'Тестовый Контакт', 'Директор', $2, '{orders}')`,
+          [rows[0]!.id, `99899100${String(1000 + i).slice(-4)}`],
+        );
+      }
+    }
+    // Заявка менеджера, которую должен рассмотреть главный менеджер.
+    await pool.query(
+      `insert into clients (name, name_norm, phone, status, requested_by) values ('Новый Тест Клиент', $1, '998990009999', 'pending', $2)`,
+      [normalizeName('Новый Тест Клиент'), mgr],
+    );
+    console.log(`Добавлено вымышленных клиентов: ${names.length} и одна заявка на подтверждение.`);
+  } finally {
+    await pool.end();
+  }
+}
+
 const command = process.argv[2];
-const run = command === 'create-owner' ? createOwner : command === 'test-accounts' ? testAccounts : null;
+const run =
+  command === 'create-owner' ? createOwner : command === 'test-accounts' ? testAccounts : command === 'test-clients' ? testClients : null;
 if (!run) {
-  console.error('Команды: create-owner, test-accounts');
+  console.error('Команды: create-owner, test-accounts, test-clients');
   process.exit(1);
 }
 run().catch((err: unknown) => {

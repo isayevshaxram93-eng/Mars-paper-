@@ -1,7 +1,7 @@
-import { hasPermission, type HealthReport, type Me } from '@mars/shared';
+import { hasPermission, type HealthReport, type Me, type Screen } from '@mars/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { fetchHealth } from '../api';
+import { api, fetchHealth } from '../api';
 import { formatDateTime } from '../i18n';
 import { Icon } from '../icons';
 
@@ -65,10 +65,53 @@ function SystemStatus() {
   );
 }
 
-/** Экран 2 «Мои дела». Рабочие списки по ролям появятся вместе с клиентами и заказами. */
-export function HomeScreen({ me }: { me: Me }) {
+/**
+ * «Требует внимания» (ТЗ 1.1, экран 2): заявки и запросы ждут руководителя,
+ * менеджер видит свои заявки и клиентов, которые давно не покупали (№86).
+ * Это ссылки на списки, а не задачи и не календарь звонков (№87, У-4).
+ */
+function Attention({ me, go }: { me: Me; go: (s: Screen, q?: string) => void }) {
+  const { t } = useTranslation();
+  const enabled = hasPermission(me, 'clients.all') || hasPermission(me, 'clients.own');
+  const q = useQuery({ queryKey: ['clientsSummary'], queryFn: ({ signal }) => api.clientsSummary(signal), enabled });
+  if (!enabled) return null;
+  const s = q.data;
+  const rows: Array<[string, number, string]> = s
+    ? ([
+        [t('home.toConfirm'), s.pendingToConfirm, 'f=pending'],
+        [t('home.accessRequests'), s.accessRequests, ''],
+        [t('home.pendingMine'), s.pendingMine, 'f=requests'],
+        [t('home.inactive'), s.inactive30, 'f=30'],
+      ] as Array<[string, number, string]>).filter(([, n]) => n > 0)
+    : [];
+  return (
+    <section className="panel" aria-labelledby="att-title">
+      <div className="ph">
+        <h2 id="att-title">{t('home.attention')}</h2>
+      </div>
+      {q.isSuccess && rows.length === 0 && <p className="pb muted">{t('home.nothing')}</p>}
+      <ul className="items pad">
+        {rows.map(([label, n, query]) => (
+          <li key={label} className="item">
+            <span className="att-n">{n}</span>
+            <div className="item-main">
+              <span>{label}</span>
+            </div>
+            <button type="button" className="btn quiet sm" onClick={() => go('clients', query || undefined)}>
+              {t('home.open')}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Экран 2 «Мои дела». */
+export function HomeScreen({ me, go }: { me: Me; go: (s: Screen, q?: string) => void }) {
   const { t } = useTranslation();
   const now: string[] = [t('home.now.login'), t('home.now.language')];
+  if (hasPermission(me, 'clients.all') || hasPermission(me, 'clients.own')) now.push(t('home.now.clients'));
   if (hasPermission(me, 'staff.manage')) now.push(t('home.now.staff'));
   if (hasPermission(me, 'journal.view')) now.push(t('home.now.journal'));
   return (
@@ -79,6 +122,7 @@ export function HomeScreen({ me }: { me: Me }) {
           <p>{t('home.role', { role: t(`roles.${me.role}`) })}</p>
         </div>
       </section>
+      <Attention me={me} go={go} />
       <section className="panel" aria-labelledby="now-title">
         <div className="ph">
           <h2 id="now-title">{t('home.nowTitle')}</h2>

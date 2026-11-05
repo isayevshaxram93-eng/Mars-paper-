@@ -1,5 +1,16 @@
 import type {
+  AccessDecision,
+  AccessGrant,
+  AccessRequest,
   ApiErrorBody,
+  CallResult,
+  ClientCard,
+  ClientRow,
+  ClientsSummary,
+  ContactRole,
+  DuplicateMatch,
+  GrantScope,
+  ManagerRef,
   AuditEntry,
   ErrorCode,
   HealthReport,
@@ -96,4 +107,67 @@ export const api = {
 
   audit: (before?: string, signal?: AbortSignal) =>
     call<AuditEntry[]>('GET', `/audit?limit=50${before ? `&before=${before}` : ''}`, undefined, signal),
+
+  // ---------- Клиенты ----------
+  clients: (params: { q?: string; view?: string; inactive?: number; managerId?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+    return call<{ rows: ClientRow[]; truncated: boolean }>('GET', `/clients?${qs}`, undefined, signal);
+  },
+  clientsSummary: (signal?: AbortSignal) => call<ClientsSummary>('GET', '/clients/summary', undefined, signal),
+  clientManagers: (signal?: AbortSignal) => call<ManagerRef[]>('GET', '/clients/managers', undefined, signal),
+  client: (id: string, signal?: AbortSignal) => call<ClientCard>('GET', `/clients/${id}`, undefined, signal),
+  checkDuplicates: (body: { name?: string; phone?: string; inn?: string; excludeId?: string }) =>
+    call<DuplicateMatch[]>('POST', '/clients/check-duplicates', body),
+  createClient: (body: ClientFields & { managerId?: string | null }) =>
+    call<{ id: string; status: 'pending' | 'active' }>('POST', '/clients', body),
+  updateClient: (id: string, body: ClientFields & { version: number }) => call<void>('PATCH', `/clients/${id}`, body),
+  confirmClient: (id: string, managerId: string) => call<void>('POST', `/clients/${id}/confirm`, { managerId }),
+  rejectClient: (id: string, reason: string) => call<void>('POST', `/clients/${id}/reject`, { reason }),
+  transferClients: (clientIds: string[], toManagerId: string, reason?: string) =>
+    call<{ moved: number }>('POST', '/clients/transfer', { clientIds, toManagerId, reason: reason || null }),
+  requestClientAccess: (id: string, comment?: string) =>
+    call<void>('POST', `/clients/${id}/access-request`, { comment: comment || null }),
+  addBranch: (id: string, body: { name: string; address: string | null }) =>
+    call<{ id: string }>('POST', `/clients/${id}/branches`, body),
+  updateBranch: (id: string, bid: string, body: { name: string; address: string | null }) =>
+    call<void>('PATCH', `/clients/${id}/branches/${bid}`, body),
+  setBranchManager: (id: string, bid: string, managerId: string | null) =>
+    call<void>('PUT', `/clients/${id}/branches/${bid}/manager`, { managerId }),
+  archiveBranch: (id: string, bid: string) => call<void>('POST', `/clients/${id}/branches/${bid}/archive`),
+  addContact: (id: string, body: ContactFields) => call<{ id: string }>('POST', `/clients/${id}/contacts`, body),
+  updateContact: (id: string, cid: string, body: ContactFields) => call<void>('PATCH', `/clients/${id}/contacts/${cid}`, body),
+  removeContact: (id: string, cid: string) => call<void>('DELETE', `/clients/${id}/contacts/${cid}`),
+  addDriver: (id: string, body: DriverFields) => call<{ id: string }>('POST', `/clients/${id}/drivers`, body),
+  updateDriver: (id: string, did: string, body: DriverFields) => call<void>('PATCH', `/clients/${id}/drivers/${did}`, body),
+  removeDriver: (id: string, did: string) => call<void>('DELETE', `/clients/${id}/drivers/${did}`),
+  logCall: (id: string, body: { result: CallResult; comment: string | null; nextContactDate: string | null }) =>
+    call<void>('POST', `/clients/${id}/calls`, body),
+
+  accessRequests: (signal?: AbortSignal) => call<AccessRequest[]>('GET', '/client-access/requests', undefined, signal),
+  decideAccess: (id: string, decision: AccessDecision, comment?: string) =>
+    call<void>('POST', `/client-access/requests/${id}/decide`, { decision, comment: comment || null }),
+  accessGrants: (signal?: AbortSignal) => call<AccessGrant[]>('GET', '/client-access/grants', undefined, signal),
+  grantAccess: (body: { managerId: string; scope: GrantScope; targetManagerId?: string | null; clientId?: string | null; canEdit: boolean }) =>
+    call<{ id: string }>('POST', '/client-access/grants', body),
+  revokeAccess: (id: string) => call<void>('POST', `/client-access/grants/${id}/revoke`),
 };
+
+export interface ClientFields {
+  name: string;
+  phone: string;
+  inn: string | null;
+  address: string | null;
+}
+export interface ContactFields {
+  fullName: string;
+  position: string | null;
+  phone: string | null;
+  roles: ContactRole[];
+  branchId: string | null;
+}
+export interface DriverFields {
+  fullName: string;
+  phone: string | null;
+  vehiclePlate: string | null;
+}

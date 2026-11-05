@@ -50,8 +50,8 @@ export class AuthGuard implements CanActivate {
       throw Errors.passwordChangeRequired();
     }
 
-    const permission = this.reflector.getAllAndOverride<Permission | undefined>(PERMISSION_KEY, targets);
-    if (permission && !hasPermission(req.auth.user, permission)) throw Errors.forbidden();
+    const anyOf = this.reflector.getAllAndOverride<Permission[] | undefined>(PERMISSION_KEY, targets);
+    if (anyOf && !anyOf.some((p) => hasPermission(req.auth!.user, p))) throw Errors.forbidden();
     return true;
   }
 }

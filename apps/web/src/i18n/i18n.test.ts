@@ -18,7 +18,9 @@ describe('переводы', () => {
     for (const k of keys(uzLatn)) {
       const v = k.split('.').reduce<any>((o, p) => o[p], uzLatn) as string;
       expect(v.trim().length, k).toBeGreaterThan(0);
-      if (!k.startsWith('lang.')) expect(v, k).not.toBe(flatRu[k]);
+      // Не переводятся: названия языков, образцы ввода (…Ph) и строки только из подстановок и знаков.
+      const neutral = k.startsWith('lang.') || k.endsWith('Ph') || !/\p{L}/u.test(v.replace(/\{\{\w+\}\}/g, ''));
+      if (!neutral) expect(v, k).not.toBe(flatRu[k]);
     }
   });
 

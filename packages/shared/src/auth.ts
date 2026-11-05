@@ -56,6 +56,8 @@ export const ERROR_CODES = [
   'WEAK_PASSWORD',
   'LOGIN_TAKEN',
   'NOT_FOUND',
+  'DUPLICATE',
+  'CONFLICT',
   'BAD_REQUEST',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -65,6 +67,8 @@ export interface ApiErrorBody {
   message: string;
   retryAfterSec?: number;
   fields?: Record<string, string>;
+  /** Найденные дубли клиента (код DUPLICATE, №88). */
+  duplicates?: import("./clients").DuplicateMatch[];
 }
 
 /** Правила логина: латинские строчные буквы, цифры, точка, дефис, подчёркивание; 3–32 знака. */
@@ -88,5 +92,25 @@ export const AUDIT_ACTIONS = [
   'staff.unblocked',
   'staff.password_reset',
   'profile.locale_changed',
+  'client.requested',
+  'client.created',
+  'client.confirmed',
+  'client.rejected',
+  'client.updated',
+  'client.transferred',
+  'client.branch_added',
+  'client.branch_updated',
+  'client.branch_archived',
+  'client.contact_added',
+  'client.contact_updated',
+  'client.contact_removed',
+  'client.driver_added',
+  'client.driver_updated',
+  'client.driver_removed',
+  'client.call_logged',
+  'client.access_requested',
+  'client.access_decided',
+  'client.access_granted',
+  'client.access_revoked',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

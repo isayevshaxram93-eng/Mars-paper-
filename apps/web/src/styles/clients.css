@@ -1,0 +1,475 @@
+/* Раздел «Клиенты» — по прототипу (экран клиентов) и DESIGN.md: линии вместо теней,
+   скругление 6 px, одна главная кнопка на экране, цели 44 px на телефоне. */
+
+.small {
+  font-size: 13px;
+}
+.count,
+.att-n {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-grid;
+  place-items: center;
+}
+.warn-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn);
+  font-weight: 500;
+}
+.warn-text svg.i {
+  width: 16px;
+  height: 16px;
+}
+.phone-only {
+  display: none;
+}
+
+/* ---------- Поиск и фильтры ---------- */
+.toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 20px 0;
+}
+.search {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.search input {
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0 12px 0 38px;
+  font: inherit;
+}
+.search input:focus {
+  outline: none;
+  border-color: var(--action);
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.search svg.i {
+  position: absolute;
+  left: 12px;
+  top: 11px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.mgr-filter {
+  flex: 0 0 220px;
+}
+.clients .filters {
+  border-bottom: 1px solid var(--rule);
+}
+.chip .chip-n {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  color: var(--brand);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  opacity: 1;
+}
+.chip[aria-pressed='true'] .chip-n {
+  background: #fff;
+  color: var(--ink);
+}
+
+/* ---------- Таблица клиентов ---------- */
+table.rt th.ck,
+table.rt td.ck {
+  width: 44px;
+  padding-right: 0;
+}
+.ck input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--action);
+  cursor: pointer;
+}
+th.cl-r,
+td.cl-r {
+  text-align: right;
+  white-space: nowrap;
+}
+td.cl-m {
+  color: var(--ink-2);
+}
+td.cl-r .sub {
+  margin-top: 2px;
+}
+
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 20px;
+  background: var(--tint);
+  border-bottom: 1px solid var(--rule);
+}
+.bulk .inp {
+  flex: 0 1 240px;
+}
+.bulk .inp select {
+  height: 32px;
+}
+.pad-x {
+  padding: 10px 20px 0;
+}
+
+/* ---------- Карточка клиента ---------- */
+.pass {
+  display: grid;
+  gap: 10px;
+  padding: 16px 20px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.pass .back {
+  justify-self: start;
+  margin-left: -8px;
+}
+.pass h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.pass-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  color: var(--ink-2);
+}
+.pass-line b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pass .err {
+  font-size: 15px;
+}
+.call-num {
+  font-weight: 400;
+  opacity: 0.86;
+}
+
+.sec {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.sec:last-child {
+  border-bottom: 0;
+}
+.sec-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  margin-bottom: 4px;
+}
+.sec h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sec .muted.small {
+  margin: 4px 0 0;
+}
+.sec-form {
+  padding: 12px 0 4px;
+}
+.sec-form.wide {
+  padding-top: 4px;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.checks {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.checks legend {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.checks .check input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--action);
+}
+.inp.date input {
+  max-width: 220px;
+}
+
+.items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.items.pad {
+  padding: 0 20px;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+.items > li:first-child {
+  border-top: 0;
+}
+.item.wrap {
+  flex-wrap: wrap;
+}
+.item > svg.i {
+  color: var(--ink-3);
+}
+.item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.item-main b {
+  font-weight: 600;
+}
+.item-main a {
+  color: var(--ink);
+  font-weight: 500;
+}
+.item-acts {
+  display: flex;
+  gap: 2px;
+}
+.item-acts .btn.quiet {
+  padding: 0 8px;
+  color: var(--ink-2);
+}
+.item-acts .btn.quiet:hover {
+  color: var(--ink);
+}
+.item-acts .btn.danger:hover {
+  color: var(--bad);
+}
+.item-full {
+  flex: 1 0 100%;
+}
+.item-full.inp {
+  max-width: 320px;
+}
+.item-full.inp select {
+  height: 32px;
+}
+.confirm-line {
+  display: grid;
+  gap: 8px;
+}
+.confirm-line .muted {
+  margin: 0;
+}
+.tel {
+  align-self: flex-start;
+  margin-top: 2px;
+  color: var(--action);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tel:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.plate {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.decide {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+.decide .muted {
+  margin: 0;
+}
+
+/* Подсказка о дубле: предупреждение словами, без цветной полосы сбоку. */
+.dup {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r);
+  background: var(--warn-bg);
+}
+.dup p {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.dup p svg.i {
+  color: var(--warn);
+  margin-top: 2px;
+}
+.dup .btn {
+  justify-self: start;
+}
+
+/* ---------- До 1180 px: список и карточка по очереди ---------- */
+@media (max-width: 1180px) {
+  .clients.has-card .list-panel {
+    display: none;
+  }
+  .clients .side-col {
+    order: 0;
+  }
+  .clients:not(.has-card) .empty-side {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  th.cl-m,
+  td.cl-m {
+    display: none;
+  }
+}
+
+/* ---------- Телефон ---------- */
+@media (max-width: 760px) {
+  .phone-only {
+    display: block;
+  }
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 16px 0;
+  }
+  .search input {
+    height: 44px;
+    font-size: 16px;
+  }
+  .search svg.i {
+    top: 13px;
+  }
+  .mgr-filter {
+    flex: none;
+  }
+  .clients .filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .bulk {
+    padding: 10px 16px;
+  }
+  .bulk .inp select,
+  .item-full.inp select {
+    height: 44px;
+  }
+
+  /* Строка — двухколоночная карточка: клиент слева, давность справа. */
+  table.rt thead {
+    display: none;
+  }
+  table.rt,
+  table.rt tbody {
+    display: block;
+  }
+  table.rt tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    align-items: center;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--rule);
+  }
+  table.rt tr:last-child {
+    border-bottom: 0;
+  }
+  table.rt td {
+    padding: 0;
+    border: 0;
+  }
+  table.rt td.ck {
+    display: none;
+  }
+
+  .pass {
+    padding: 12px 16px 16px;
+  }
+  .pass .row-btns .btn {
+    flex: 1 1 auto;
+  }
+  .call-num {
+    display: none;
+  }
+  .sec {
+    padding: 14px 16px;
+  }
+  .items.pad {
+    padding: 0 16px;
+  }
+  .grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .item-acts .btn.quiet {
+    width: 44px;
+    padding: 0;
+  }
+  .inp.date input {
+    max-width: none;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Варианты ответа — по одному в строке, высота цели 44 px. */
+  .checks {
+    flex-direction: column;
+    gap: 0;
+  }
+  .checks .check {
+    min-height: 44px;
+    align-items: center;
+  }
+  .checks .check input {
+    margin: 0;
+  }
+}

@@ -150,19 +150,20 @@ export const ASSIGNABLE_ROLES: readonly Role[] = [
 ];
 
 /**
- * Разделы программы (ТЗ 1.1, раздел 6) и права, которые открывают раздел.
- * На Шаге 2 готовы «Мои дела», «Сотрудники», «Журнал» и профиль.
+ * Разделы программы (ТЗ 1.1, раздел 6) и права, любое из которых открывает раздел.
+ * Готовы: «Мои дела», «Клиенты», «Сотрудники», «Журнал» и профиль.
  */
 export const SCREENS = {
   home: null,
-  staff: 'staff.manage',
-  journal: 'journal.view',
+  clients: ['clients.all', 'clients.own'],
+  staff: ['staff.manage'],
+  journal: ['journal.view'],
   profile: null,
-} as const satisfies Record<string, Permission | null>;
+} as const satisfies Record<string, readonly Permission[] | null>;
 
 export type Screen = keyof typeof SCREENS;
 
 export function canOpenScreen(actor: Actor, screen: Screen): boolean {
   const need = SCREENS[screen];
-  return need === null || hasPermission(actor, need);
+  return need === null || need.some((p) => hasPermission(actor, p));
 }
