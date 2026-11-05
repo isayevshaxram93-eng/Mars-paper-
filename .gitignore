@@ -1,0 +1,21 @@
+# Инструменты разработки (переносные Node.js и PostgreSQL)
+.tools/
+
+# Данные разработки: база PostgreSQL, резервные копии, журналы
+.data/
+
+# Секреты
+.env
+.env.*
+!.env.example
+
+# Сборка и зависимости
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Служебное
+.DS_Store
+Thumbs.db
+*.log

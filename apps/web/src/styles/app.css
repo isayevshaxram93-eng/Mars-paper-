@@ -1,0 +1,303 @@
+/* Оболочка по DESIGN.md: бордовый рельс 232 px, логотип на светлой подложке, рабочее поле на ground. */
+.app {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.rail {
+  background: var(--brand);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 12px 16px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+/* The Logo-Plate Rule: логотип только на светлой подложке, вровень с верхней строкой (74 px). */
+.mark {
+  display: flex;
+  align-items: center;
+  height: 74px;
+  margin: -20px -12px 16px;
+  padding: 0 24px;
+  background: var(--ground);
+}
+.mark img {
+  display: block;
+  height: auto;
+}
+.mark .logo {
+  width: 176px;
+}
+.mark .sign {
+  display: none;
+  width: 44px;
+}
+
+.rail-fill {
+  flex: 1;
+}
+
+.lang,
+.lang-m {
+  display: inline-flex;
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.lang {
+  align-self: flex-start;
+  margin: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.lang button {
+  background: none;
+  border: 0;
+  color: rgba(255, 255, 255, 0.8);
+  padding: 3px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.lang button[aria-pressed='true'] {
+  background: #fff;
+  color: var(--brand);
+}
+.lang button:focus-visible,
+.lang-m button:focus-visible {
+  outline-offset: -3px;
+}
+
+.lang-m {
+  display: none;
+  border: 1px solid var(--rule-strong);
+}
+.lang-m button {
+  border: 0;
+  background: var(--surface);
+  padding: 0 10px;
+  height: 44px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+}
+.lang-m button[aria-pressed='true'] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.main {
+  min-width: 0;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 74px;
+  padding: 20px 32px 16px;
+}
+.top h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.brand-m {
+  display: none;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 760px;
+  padding: 0 32px 32px;
+}
+
+.lead {
+  margin: 0;
+  color: var(--ink-2);
+  max-width: 62ch;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+}
+.ph {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.ph h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.pb {
+  padding: 16px 20px;
+}
+.body {
+  margin: 0;
+}
+
+.rows {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.srow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+.srow:first-child {
+  border-top: 0;
+}
+.srow-label {
+  color: var(--ink-2);
+}
+.num {
+  font-weight: 500;
+  text-align: right;
+}
+
+/* Status Badge: точка 7 px и слово того же цвета, без подложки. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.badge i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.badge.ok {
+  color: var(--ok);
+}
+.badge.bad {
+  color: var(--bad);
+}
+.badge.wait {
+  color: var(--ink-3);
+}
+
+.note {
+  margin: 0 20px 16px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--layer);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.btn:hover {
+  background: var(--layer);
+  border-color: var(--ink-3);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* До 1180 px: рельс 72 px, только знак. */
+@media (max-width: 1180px) {
+  .app {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .rail {
+    padding: 20px 10px 16px;
+  }
+  .mark {
+    justify-content: center;
+    padding: 0;
+    margin: -20px -10px 16px;
+  }
+  .mark .logo {
+    display: none;
+  }
+  .mark .sign {
+    display: block;
+  }
+  .lang {
+    flex-direction: column;
+    margin: 12px auto 0;
+  }
+  .lang button {
+    padding: 4px 10px;
+  }
+}
+
+/* Телефон: рельса нет, знак 36 px рядом с заголовком, цели 44 px. */
+@media (max-width: 760px) {
+  .app {
+    display: block;
+  }
+  .rail {
+    display: none;
+  }
+  .top {
+    padding: 16px 16px 12px;
+    gap: 10px;
+  }
+  .top h1 {
+    font-size: 18px;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .brand-m {
+    display: block;
+    flex: none;
+    width: 36px;
+    height: auto;
+  }
+  .lang-m {
+    display: inline-flex;
+  }
+  .content {
+    padding: 0 12px 24px;
+    gap: 16px;
+  }
+  .lead {
+    padding: 0 4px;
+  }
+  .ph {
+    padding: 14px 16px;
+  }
+  .pb {
+    padding: 14px 16px;
+  }
+  .btn {
+    height: 44px;
+  }
+}

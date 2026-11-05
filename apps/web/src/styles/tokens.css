@@ -1,0 +1,41 @@
+/*
+ * Дизайн-токены Mars Paper — копия утверждённых значений из DESIGN.md
+ * (палитра из официального логотипа, 5.11.2026). Меняются только вместе с DESIGN.md.
+ */
+:root {
+  --brand: #752531;
+  --brand-deep: #5e1e27;
+  --action: #8e2630;
+  --action-hover: #772028;
+  --tint: #f6e9ea;
+  --tint-strong: #ebcdd1;
+
+  --ink: #1e1a1a;
+  --ink-2: #5f5858;
+  --ink-3: #736b6b;
+  --ground: #f7f5f4;
+  --surface: #ffffff;
+  --layer: #faf8f7;
+  --rule: #e6e1e0;
+  --rule-strong: #d4cdcb;
+
+  --ok: #2e7d4f;
+  --ok-bg: #e7f2eb;
+  --warn: #9a6408;
+  --warn-bg: #fbf0dc;
+  --bad: #c83a2a;
+  --bad-bg: #fbe8e5;
+  --info: #2f6db5;
+  --info-bg: #e6eff9;
+
+  --roll-free: #eeeae9;
+  --roll-hatch: #dad3d1;
+  --roll-reserve-edge: #d9aeb4;
+
+  --r-hair: 3px;
+  --r-sm: 4px;
+  --r: 6px;
+  --r-pill: 15px;
+
+  --font: 'Golos Text', 'Segoe UI', system-ui, sans-serif;
+}

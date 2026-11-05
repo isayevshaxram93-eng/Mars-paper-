@@ -1,0 +1,71 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "repeating-stripes-gradient",
+        "value": "*",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:06:34.513Z",
+        "reason": "user confirmed: roll 'in cutting' hatch is an approved state marker (instruction: do not change approved roll state designations)"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "rgb(20, 17, 17)",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:06:34.568Z",
+        "reason": "agent: demo-only toolbar and phone frame chrome, not part of the product UI"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "rgb(58, 51, 51)",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:06:34.623Z",
+        "reason": "agent: demo-only toolbar button border, not product UI"
+      },
+      {
+        "rule": "design-system-radius",
+        "value": "5px",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:06:34.679Z",
+        "reason": "agent: demo-only toolbar buttons, not product UI"
+      },
+      {
+        "rule": "design-system-radius",
+        "value": "44px",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:06:34.734Z",
+        "reason": "agent: demo-only phone frame, not product UI"
+      },
+      {
+        "rule": "design-system-radius",
+        "value": "34px",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:06:34.788Z",
+        "reason": "agent: demo-only phone frame screen, not product UI"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "16px",
+        "files": [
+          "prototype/index.html"
+        ],
+        "createdAt": "2026-11-05T08:15:37.347Z",
+        "reason": "user confirmed: 16px phone inputs approved as documented iOS-zoom exception (DESIGN.md Inputs)"
+      }
+    ]
+  }
+}

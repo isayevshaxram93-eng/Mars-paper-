@@ -1,0 +1,565 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-05T00:00:00Z",
+  "title": "Design System: Mars Paper",
+  "extensions": {
+    "colorMeta": {
+      "brand": {
+        "role": "primary",
+        "displayName": "Бордовый бренда",
+        "canonical": "oklch(36.4% 0.115 18)",
+        "tonalRamp": [
+          "#1D0104",
+          "#421318",
+          "#692B30",
+          "#94454B",
+          "#B9666B",
+          "#D78E90",
+          "#F5B7B8",
+          "#FFE0E1"
+        ],
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      },
+      "brand-deep": {
+        "role": "primary",
+        "displayName": "Глубокий бордовый",
+        "canonical": "oklch(30.9% 0.095 15)",
+        "tonalRamp": [
+          "#1B0305",
+          "#3D171B",
+          "#633035",
+          "#8C4B51",
+          "#B16C71",
+          "#CF9296",
+          "#EEBABC",
+          "#FFE3E4"
+        ],
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      },
+      "action": {
+        "role": "primary",
+        "displayName": "Бордовый действия",
+        "canonical": "oklch(43.5% 0.141 18)",
+        "tonalRamp": [
+          "#210002",
+          "#470B14",
+          "#71232C",
+          "#9E3C45",
+          "#C45E65",
+          "#E1888B",
+          "#FEB2B4",
+          "#FFDDDD"
+        ],
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      },
+      "action-hover": {
+        "role": "primary",
+        "displayName": "Бордовый действия, наведение",
+        "canonical": "oklch(38.2% 0.124 17)",
+        "tonalRamp": [
+          "#1F0003",
+          "#441017",
+          "#6C282F",
+          "#984249",
+          "#BD6369",
+          "#DB8C8F",
+          "#F9B5B7",
+          "#FFDFE0"
+        ],
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      },
+      "tint": {
+        "role": "primary",
+        "displayName": "Бордовая тонировка",
+        "canonical": "oklch(94.5% 0.014 12)",
+        "tonalRamp": [
+          "#0E0A0A",
+          "#292324",
+          "#484040",
+          "#685E5F",
+          "#8A7F80",
+          "#ACA2A3",
+          "#CFC7C7",
+          "#F3EDED"
+        ],
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      },
+      "tint-strong": {
+        "role": "primary",
+        "displayName": "Сильная тонировка",
+        "canonical": "oklch(87.5% 0.034 9)",
+        "tonalRamp": [
+          "#11080A",
+          "#2F2123",
+          "#4F3C3F",
+          "#725A5D",
+          "#947B7E",
+          "#B59FA1",
+          "#D7C4C6",
+          "#F9EAEC"
+        ],
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Тёплый чёрный",
+        "canonical": "oklch(22.2% 0.006 18)",
+        "tonalRamp": [
+          "#0C0B0B",
+          "#272424",
+          "#454141",
+          "#646060",
+          "#868181",
+          "#A8A4A4",
+          "#CCC8C8",
+          "#F0EEEE"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Вторичный текст",
+        "canonical": "oklch(46.7% 0.009 17)",
+        "tonalRamp": [
+          "#0D0A0A",
+          "#282424",
+          "#464040",
+          "#665F5F",
+          "#878080",
+          "#A9A3A3",
+          "#CDC8C8",
+          "#F1EDED"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Третичный текст",
+        "canonical": "oklch(53.5% 0.010 17)",
+        "tonalRamp": [
+          "#0D0A0A",
+          "#282424",
+          "#464040",
+          "#665F5F",
+          "#888080",
+          "#AAA3A3",
+          "#CDC7C7",
+          "#F2EDED"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Тёплый фон",
+        "canonical": "oklch(97.1% 0.003 49)",
+        "tonalRamp": [
+          "#0C0B0B",
+          "#262524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Белое поле",
+        "canonical": "oklch(100.0% 0.000 90)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#A5A5A5",
+          "#C9C9C9",
+          "#EEEEEE"
+        ]
+      },
+      "layer": {
+        "role": "neutral",
+        "displayName": "Второй слой",
+        "canonical": "oklch(98.0% 0.003 49)",
+        "tonalRamp": [
+          "#0C0B0B",
+          "#262524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Линия",
+        "canonical": "oklch(91.3% 0.006 31)",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#272424",
+          "#444140",
+          "#64605F",
+          "#858180",
+          "#A8A4A3",
+          "#CBC8C8",
+          "#F0EEED"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Сильная линия",
+        "canonical": "oklch(85.3% 0.008 37)",
+        "tonalRamp": [
+          "#0D0B0A",
+          "#272423",
+          "#454140",
+          "#65605E",
+          "#87817F",
+          "#A9A4A2",
+          "#CCC8C7",
+          "#F1EDEC"
+        ]
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Успех",
+        "canonical": "oklch(52.9% 0.106 155)",
+        "tonalRamp": [
+          "#001103",
+          "#002E15",
+          "#124F2D",
+          "#2A7147",
+          "#4E9468",
+          "#7BB58E",
+          "#A7D7B6",
+          "#D4F9DF"
+        ]
+      },
+      "ok-bg": {
+        "role": "status",
+        "displayName": "Успех, подложка",
+        "canonical": "oklch(95.1% 0.015 158)",
+        "tonalRamp": [
+          "#090C0A",
+          "#212623",
+          "#3D4440",
+          "#5B645E",
+          "#7C857F",
+          "#9FA7A2",
+          "#C4CBC7",
+          "#EBF0ED"
+        ]
+      },
+      "warn": {
+        "role": "status",
+        "displayName": "Внимание",
+        "canonical": "oklch(54.9% 0.115 72)",
+        "tonalRamp": [
+          "#190500",
+          "#3A1D00",
+          "#5F3800",
+          "#865500",
+          "#AA7730",
+          "#C89C64",
+          "#E8C295",
+          "#FFE9C6"
+        ]
+      },
+      "warn-bg": {
+        "role": "status",
+        "displayName": "Внимание, подложка",
+        "canonical": "oklch(95.8% 0.029 83)",
+        "tonalRamp": [
+          "#0E0B05",
+          "#29241B",
+          "#484134",
+          "#696050",
+          "#8A8171",
+          "#ACA495",
+          "#CFC8BC",
+          "#F3EEE4"
+        ]
+      },
+      "bad": {
+        "role": "status",
+        "displayName": "Ошибка",
+        "canonical": "oklch(55.8% 0.181 30)",
+        "tonalRamp": [
+          "#260000",
+          "#4F0000",
+          "#7C1108",
+          "#AC2B1D",
+          "#D45140",
+          "#F1806E",
+          "#FFAC9C",
+          "#FFD9CB"
+        ]
+      },
+      "bad-bg": {
+        "role": "status",
+        "displayName": "Ошибка, подложка",
+        "canonical": "oklch(94.5% 0.021 28)",
+        "tonalRamp": [
+          "#0F0A09",
+          "#2B2321",
+          "#4B3F3D",
+          "#6C5D5B",
+          "#8E7E7C",
+          "#AFA19F",
+          "#D2C6C4",
+          "#F5ECEA"
+        ]
+      },
+      "info": {
+        "role": "status",
+        "displayName": "Информация",
+        "canonical": "oklch(53.1% 0.130 254)",
+        "tonalRamp": [
+          "#000925",
+          "#01244C",
+          "#144276",
+          "#2A62A4",
+          "#4C84C9",
+          "#78A8E4",
+          "#A4CDFF",
+          "#D2F2FF"
+        ]
+      },
+      "info-bg": {
+        "role": "status",
+        "displayName": "Информация, подложка",
+        "canonical": "oklch(94.8% 0.017 251)",
+        "tonalRamp": [
+          "#090B0F",
+          "#21262A",
+          "#3D4349",
+          "#5B626A",
+          "#7C838B",
+          "#9FA6AD",
+          "#C4CAD0",
+          "#EBEFF4"
+        ]
+      },
+      "roll-free": {
+        "role": "neutral",
+        "displayName": "Свободный рулон"
+      },
+      "roll-hatch": {
+        "role": "neutral",
+        "displayName": "Штриховка резки"
+      },
+      "roll-reserve-edge": {
+        "role": "primary",
+        "displayName": "Кромка резерва",
+        "note": "Предварительно: пересчитывается от точного бордового из файла логотипа."
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Ключевая цифра",
+        "purpose": "Цифры полосы показателей 32 px; паспорт 30, итог 26, рулон у резчика 28/700, телефон 24."
+      },
+      "headline": {
+        "displayName": "Заголовок страницы",
+        "purpose": "Верхняя строка; 20 px на телефоне."
+      },
+      "title": {
+        "displayName": "Заголовок панели",
+        "purpose": "Шапки панелей."
+      },
+      "subtitle": {
+        "displayName": "Заголовок раздела",
+        "purpose": "Разделы карточки, группы наличия."
+      },
+      "body": {
+        "displayName": "Основной текст",
+        "purpose": "Текст и ячейки таблиц; кнопки — вес 500."
+      },
+      "label": {
+        "displayName": "Подпись",
+        "purpose": "Шапки колонок обычным регистром, подписи полей, статусы. Открытая проверка: tnum и знак ʻ в Golos Text."
+      }
+    },
+    "shadows": [
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px #F6E9EA",
+        "purpose": "Только ореол поля в фокусе. Высоты система не использует."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state-fast",
+        "value": "150ms",
+        "purpose": "Фон и рамка кнопок, пунктов меню, строк."
+      },
+      {
+        "name": "state-roll",
+        "value": "180ms",
+        "purpose": "Смена состояния отрезка рулона."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "При prefers-reduced-motion переходы отключены."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "rail-collapsed",
+        "value": "1180px",
+        "note": "max-width; рельс 72 px, одна колонка"
+      },
+      {
+        "name": "phone",
+        "value": "760px",
+        "note": "max-width; нижняя навигация, цели 44 px, строки-карточки"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Главная кнопка",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Бордовая заливка, белый текст; не больше одной на экране.",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14M12 5v14\"/></svg>Новый заказ</button>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r);border:1px solid var(--rule-strong);background:var(--surface);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}.ds-btn:focus-visible{outline:2px solid var(--action);outline-offset:2px}.ds-btn-primary{background:var(--action);border-color:var(--action);color:#fff}.ds-btn-primary:hover{background:var(--action-hover);border-color:var(--action-hover)}"
+    },
+    {
+      "name": "Обычная кнопка",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Белая с тонкой рамкой, чёрный текст.",
+      "html": "<button class=\"ds-btn\">Открыть</button>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r);border:1px solid var(--rule-strong);background:var(--surface);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}.ds-btn:focus-visible{outline:2px solid var(--action);outline-offset:2px}.ds-btn:hover{background:var(--layer);border-color:var(--ink-3)}"
+    },
+    {
+      "name": "Тихая кнопка",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Только текст цвета действия.",
+      "html": "<button class=\"ds-btn ds-btn-quiet\">Все заказы</button>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r);border:1px solid var(--rule-strong);background:var(--surface);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}.ds-btn:focus-visible{outline:2px solid var(--action);outline-offset:2px}.ds-btn-quiet{border-color:transparent;background:transparent;color:var(--action);padding:0 8px}.ds-btn-quiet:hover{background:var(--tint)}"
+    },
+    {
+      "name": "Поле с единицей",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Подпись над полем, единица внутри справа, число вправо.",
+      "html": "<div class=\"ds-fld\"><label for=\"w\">Вес</label><div class=\"ds-inp\"><input id=\"w\" value=\"741,52\"><span>кг</span></div></div>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-fld{display:flex;flex-direction:column;gap:6px;width:220px}.ds-fld label{font-size:13px;font-weight:500;color:var(--ink-2)}.ds-inp{position:relative}.ds-inp input{width:100%;box-sizing:border-box;height:40px;border:1px solid var(--rule-strong);border-radius:var(--r);background:var(--surface);padding:0 48px 0 12px;text-align:right;font:inherit;color:inherit}.ds-inp input:focus{outline:none;border-color:var(--action);box-shadow:0 0 0 3px var(--tint)}.ds-inp span{position:absolute;right:12px;top:10px;color:var(--ink-3);font-size:13px}"
+    },
+    {
+      "name": "Фильтр",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Капсула; выбранная — сплошной тёплый чёрный.",
+      "html": "<div class=\"ds-chips\"><button class=\"ds-chip\" aria-pressed=\"true\">Все</button><button class=\"ds-chip\" aria-pressed=\"false\">В работе</button></div>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-chips{display:flex;gap:8px}.ds-chip{height:30px;padding:0 12px;border-radius:15px;border:1px solid var(--rule-strong);background:var(--surface);font:inherit;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer}.ds-chip:hover{border-color:var(--ink-3)}.ds-chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}.ds-chip:focus-visible{outline:2px solid var(--action);outline-offset:2px}"
+    },
+    {
+      "name": "Бордовый рельс",
+      "kind": "nav",
+      "refersTo": "nav-rail",
+      "description": "Меню во всю высоту; текущий пункт — глубокий бордовый. Знак текстовый до получения логотипа.",
+      "html": "<nav class=\"ds-rail\"><div class=\"ds-mark\"><span>M</span>MARS PAPER</div><a class=\"ds-nav\" aria-current=\"page\">Мои дела<i>4</i></a><a class=\"ds-nav\">Клиенты</a><a class=\"ds-nav\">Заказы</a><a class=\"ds-nav\">Наличие</a></nav>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-rail{width:232px;box-sizing:border-box;background:var(--brand);color:#fff;padding:20px 12px;display:flex;flex-direction:column;gap:2px}.ds-mark{display:flex;align-items:center;gap:10px;padding:4px 10px 24px;font-weight:700;letter-spacing:.06em}.ds-mark span{width:28px;height:28px;border-radius:6px;background:#fff;color:var(--brand);display:grid;place-items:center;font-size:15px}.ds-nav{display:flex;align-items:center;height:40px;padding:0 12px;border-radius:var(--r);color:rgba(255,255,255,.84);cursor:pointer;transition:background .15s}.ds-nav:hover{background:rgba(255,255,255,.08);color:#fff}.ds-nav[aria-current=page]{background:var(--brand-deep);color:#fff;font-weight:600}.ds-nav i{margin-left:auto;font-style:normal;font-size:13px;background:#fff;color:var(--brand);border-radius:15px;padding:0 7px;font-weight:600}"
+    },
+    {
+      "name": "Панель",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Белая панель с линией вместо тени, шапка отделена линией.",
+      "html": "<section class=\"ds-panel\"><div class=\"ds-ph\"><h2>Требует действия</h2><span>4</span></div><div class=\"ds-pb\">Z-000149 готов к выдаче · 744,0 кг</div></section>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-panel{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);width:360px}.ds-ph{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--rule)}.ds-ph h2{margin:0 auto 0 0;font-size:18px;font-weight:600;letter-spacing:-.01em}.ds-ph span{font-size:13px;color:var(--ink-2)}.ds-pb{padding:16px 20px}"
+    },
+    {
+      "name": "Строка рулонов",
+      "kind": "custom",
+      "refersTo": "roll-segment",
+      "description": "Сигнатура: отрезки по весу; резерв — тонировка, резка — штриховка, выбор — сплошной бордовый.",
+      "html": "<div class=\"ds-rolls\"><div class=\"ds-seg ds-cut\" style=\"flex:780\">780</div><div class=\"ds-seg\" style=\"flex:650\">650</div><div class=\"ds-seg ds-res\" style=\"flex:780\">780</div><div class=\"ds-seg ds-pick\" style=\"flex:420\">420</div><div class=\"ds-seg\" style=\"flex:180\">180</div></div>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-rolls{display:flex;gap:3px;height:30px;width:360px}.ds-seg{border-radius:3px;background:#EEEAE9;border:1px solid var(--rule-strong);font-size:13px;display:flex;align-items:center;justify-content:center;color:var(--ink-2);cursor:pointer;transition:background .18s,color .18s,border-color .18s}.ds-seg:hover{border-color:var(--action)}.ds-res{background:var(--tint-strong);border-color:#D9AEB4;color:var(--brand);cursor:default}.ds-res:hover{border-color:#D9AEB4}.ds-cut{background:repeating-linear-gradient(-45deg,#EEEAE9 0 5px,#DAD3D1 5px 7px);cursor:default}.ds-cut:hover{border-color:var(--rule-strong)}.ds-pick{background:var(--action);border-color:var(--action);color:#fff;font-weight:600}"
+    },
+    {
+      "name": "Дорожка статуса",
+      "kind": "custom",
+      "refersTo": "status-track",
+      "description": "Шесть шагов от «Оформлен» до «Закрыт»; пройденные — бордовый действия.",
+      "html": "<div class=\"ds-st\"><div class=\"ds-trk\"><i class=\"on\"></i><i class=\"on\"></i><i class=\"on\"></i><i></i><i></i><i></i></div><span>Готов к выдаче</span></div>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-st{display:flex;flex-direction:column;gap:5px;width:180px}.ds-trk{display:flex;gap:3px}.ds-trk i{height:4px;flex:1;border-radius:3px;background:var(--rule-strong)}.ds-trk i.on{background:var(--action)}.ds-st span{font-size:13px}"
+    },
+    {
+      "name": "Ступени долга",
+      "kind": "custom",
+      "refersTo": "debt-severity",
+      "description": "Три ступени: текст внимания, плашка внимания, плашка ошибки; всегда со словом.",
+      "html": "<div class=\"ds-sevs\"><span class=\"ds-sev s1\">через 2 дня</span><span class=\"ds-sev s2\">сегодня</span><span class=\"ds-sev s3\">просрочено 12 дн.</span></div>",
+      "css": ":host{--brand:#6E1C27;--brand-deep:#561520;--action:#8E2433;--action-hover:#771C2A;--tint:#F6E9EA;--tint-strong:#EBCDD1;--ink:#1E1A1A;--ink-2:#5F5858;--ink-3:#736B6B;--ground:#F7F5F4;--surface:#FFFFFF;--layer:#FAF8F7;--rule:#E6E1E0;--rule-strong:#D4CDCB;--ok:#2E7D4F;--warn:#9A6408;--warn-bg:#FBF0DC;--bad:#C83A2A;--bad-bg:#FBE8E5;--info:#2F6DB5;--r:6px;font:400 15px/1.45 'Golos Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)} .ds-sevs{display:flex;gap:12px;align-items:center}.ds-sev{display:inline-flex;font-size:13px;font-weight:500;padding:3px 8px;border-radius:4px}.s1{color:var(--warn);padding-left:0}.s2{color:var(--warn);background:var(--warn-bg)}.s3{color:var(--bad);background:var(--bad-bg)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Фирменный стандарт",
+    "overview": "Mars Paper выглядит как продукт с собственной строгой программой фирменного стиля, а не как шаблонная CRM. Бордовый цвет компании — несущая конструкция: рельс меню во всю высоту окрашен целиком, а рабочее поле остаётся тёплым белым, спокойным и точным. Каждая цифра стоит на своём месте сетки, выровнена по правому краю и набрана табличными цифрами.\n\nПлотность рабочая, но не тесная: строки таблиц около 48 px, панели разделены линиями, а не тенями и не вложенными плитками. Глубина передаётся тонами (фон, поверхность, второй слой) и волосяными линиями. Анимация есть только у смены состояния, 150–180 мс.\n\nСистема закладывает две будущие замены. Бордовый — предварительный: точный оттенок будет взят из файла логотипа, и все бордовые и тонировочные роли пересчитаются от него. Токены названы по ролям (`brand`, `action`, `ink`, `surface`, `rule`), чтобы тёмная тема стала второй таблицей значений для тех же ролей. Пока логотипа нет, знак — текстовый (белый квадрат с буквой и надпись).",
+    "keyCharacteristics": [
+      "Бордовый рельс-оболочка, белое рабочее поле, тёплый почти чёрный текст.",
+      "Линии вместо теней; одна плоскость, разделённая волосяными линиями.",
+      "Одно семейство Golos Text, табличные цифры, разряды через неразрывный пробел, единица мельче и светлее числа.",
+      "Скругление 6 px везде, где есть рамка.",
+      "Кнопки только трёх видов.",
+      "Сигнатура — «строка рулонов»."
+    ],
+    "rules": [
+      {
+        "name": "The Shell-and-Action Rule",
+        "body": "Бордовый окрашивает только оболочку (рельс) и действия. Рабочее поле — белое и тёплое нейтральное; бордовый в нём означает «нажми» или «выбрано».",
+        "section": "colors"
+      },
+      {
+        "name": "The Word-and-Color Rule",
+        "body": "Ошибка и статус всегда передаются значком или точкой вместе со словом, никогда только цветом: красный ошибки и бордовый бренда легко спутать. Главная кнопка никогда не бывает красной.",
+        "section": "colors"
+      },
+      {
+        "name": "The Role-Name Rule",
+        "body": "Новые цвета заводятся как роли (`surface`, `ink`, `action`), а не как оттенки (`red-700`). Тёмная тема и пересчёт от логотипа меняют значения, не имена.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Цифры всегда табличные (`tnum` на всём документе), в колонках выровнены вправо, разряды разделены неразрывным пробелом (`22 500 000`), десятичная запятая (`741,52 кг`). Единица измерения — 0.78em, вес 400, цвет `ink-2`.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Вторая гарнитура не вводится. Проверено 5 ноября 2026 г.: табличные цифры в Golos Text есть. Знака `ʻ` (U+02BB, узбекские `oʻ`, `gʻ`) в Golos Text нет — он берётся из следующего шрифта стека (Segoe UI / системный) и читается правильно, но немного отличается по рисунку. Это принятое ограничение, утверждённое владельцем; вернуться к нему при выборе окончательного шрифта (нужны кириллица, U+02BB и табличные цифры). Заменять `ʻ` на `‘` (U+2018) или `ʼ` (U+02BC) в данных нельзя: это ломает поиск и копирование.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lines-Not-Shadows Rule",
+        "body": "Панель отделяется рамкой `rule` и скруглением 6 px, раздел внутри панели — линией снизу. Тени, плавающие плитки и вложенные карточки не используются.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** держать бордовый на оболочке и действиях; рабочее поле — `surface` и `ground`.",
+      "**Do** задавать каждый новый цвет как роль, чтобы тёмная тема и пересчёт от логотипа меняли только значения.",
+      "**Do** набирать все цифры табличными, выравнивать вправо, разделять разряды неразрывным пробелом, единицу писать мельче и `ink-2`.",
+      "**Do** передавать каждый статус словом вместе с цветом.",
+      "**Do** отделять панели и разделы линией 1 px и скруглением 6 px.",
+      "**Do** делать все интерактивные цели на телефоне (≤760 px) высотой 44 px, а текст в полях ввода — 16 px.",
+      "**Do** строить графики в масштабе 1 : 1 к их ширине на экране, чтобы подписи осей были настоящими 13 px.",
+      "**Do** анимировать только смену состояния (150–180 мс) и отключать её при `prefers-reduced-motion`."
+    ],
+    "donts": [
+      "**Don't** вводить четвёртый вид кнопки и не ставить больше одной главной кнопки на экран.",
+      "**Don't** использовать тени для отделения панелей и вкладывать карточки в карточки.",
+      "**Don't** делать главную кнопку красной и не показывать ошибку только цветом.",
+      "**Don't** добавлять вторую гарнитуру и не заменять узбекский `ʻ` похожими знаками.",
+      "**Don't** уменьшать ключевые цифры, чтобы втиснуть их в ряд: лучше перестроить сетку.",
+      "**Don't** писать шапки таблиц заглавными буквами.",
+      "**Don't** закреплять текущий бордовый как окончательный: он пересчитывается от файла логотипа."
+    ]
+  }
+}
