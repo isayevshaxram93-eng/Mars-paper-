@@ -1,0 +1,130 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ROLES, type Role } from '@mars/shared';
+import { eq, inArray } from 'drizzle-orm';
+import { generateTempPassword, hashPassword } from '../auth/password';
+import { loadEnv } from '../config/env';
+import { createDb, createPool } from '../db/client';
+import { auditLog, users } from '../db/schema';
+
+/**
+ * Служебные команды учётных записей (запускаются на компьютере с программой, не из интерфейса).
+ *
+ *   npm run create-owner -- --login <логин> --name "<ФИО>"
+ *     Создаёт единственного владельца с временным паролем. Пароль показывается один раз,
+ *     при первом входе его нужно сменить.
+ *
+ *   npm run test-accounts
+ *     Только для разработки: по одной тестовой учётной записи на каждую из 7 ролей
+ *     (логины test.*, вымышленные имена). Пароли — в .data/test-accounts.txt (не попадает в Git).
+ */
+
+const ROOT = resolve(__dirname, '../../../..');
+
+const TEST_ACCOUNTS: Record<Role, { login: string; fullName: string }> = {
+  owner: { login: 'test.owner', fullName: 'Тестовый Владелец' },
+  chief_manager: { login: 'test.chief', fullName: 'Тестовый Главный менеджер' },
+  manager: { login: 'test.manager', fullName: 'Тестовый Менеджер' },
+  cashier: { login: 'test.cashier', fullName: 'Тестовый Кассир' },
+  accountant: { login: 'test.accountant', fullName: 'Тестовый Бухгалтер' },
+  warehouse: { login: 'test.warehouse', fullName: 'Тестовый Заведующий складом' },
+  cutter: { login: 'test.cutter', fullName: 'Тестовый Резчик' },
+};
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+
+async function createOwner(): Promise<void> {
+  const env = loadEnv();
+  const login = arg('login')?.trim().toLowerCase();
+  const fullName = arg('name')?.trim();
+  if (!login || !fullName) {
+    throw new Error('Укажите логин и ФИО: npm run create-owner -- --login owner --name "Фамилия Имя"');
+  }
+  const pool = createPool(env.DATABASE_URL, 1);
+  try {
+    const db = createDb(pool);
+    const [existing] = await db.select({ login: users.login }).from(users).where(eq(users.role, 'owner'));
+    if (existing) throw new Error(`Владелец уже есть (логин ${existing.login}). Владелец в программе один.`);
+    const password = generateTempPassword();
+    const passwordHash = await hashPassword(password, env.PASSWORD_SCRYPT_LOG_N);
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(users)
+        .values({ login, fullName, role: 'owner', passwordHash, mustChangePassword: true })
+        .returning({ id: users.id });
+      await tx.insert(auditLog).values({
+        actorId: null,
+        action: 'system.owner_created',
+        objectType: 'user',
+        objectId: row!.id,
+        newValues: { login, fullName },
+      });
+    });
+    console.log(`\nВладелец создан.\n  Логин: ${login}\n  Временный пароль: ${password}\n`);
+    console.log('Пароль показан один раз. При первом входе программа попросит придумать свой.');
+  } finally {
+    await pool.end();
+  }
+}
+
+async function testAccounts(): Promise<void> {
+  const env = loadEnv();
+  if (env.NODE_ENV === 'production') throw new Error('Тестовые учётные записи на рабочем сервере запрещены.');
+  const pool = createPool(env.DATABASE_URL, 1);
+  try {
+    const db = createDb(pool);
+    const [owner] = await db.select({ login: users.login }).from(users).where(eq(users.role, 'owner'));
+    if (owner && owner.login !== TEST_ACCOUNTS.owner.login) {
+      throw new Error(`В базе настоящий владелец (${owner.login}). Тестовые записи сюда не добавляются.`);
+    }
+    const logins = Object.values(TEST_ACCOUNTS).map((a) => a.login);
+    await db.transaction(async (tx) => {
+      // Пересоздание: тестовые записи блокировать бессмысленно, поэтому им просто выдаются новые пароли.
+      const existing = await tx.select({ login: users.login }).from(users).where(inArray(users.login, logins));
+      const have = new Set(existing.map((e) => e.login));
+      const lines: string[] = [
+        'Тестовые учётные записи Mars Paper (только разработка, имена вымышлены).',
+        `Созданы: ${new Date().toLocaleString('ru-RU')}`,
+        '',
+      ];
+      for (const role of ROLES) {
+        const acc = TEST_ACCOUNTS[role];
+        const password = `${acc.login.replace('test.', '')}-${generateTempPassword()}`;
+        const passwordHash = await hashPassword(password, env.PASSWORD_SCRYPT_LOG_N);
+        const values = {
+          fullName: acc.fullName,
+          role,
+          staffAdmin: role === 'chief_manager',
+          passwordHash,
+          mustChangePassword: false,
+          status: 'active',
+          failedAttempts: 0,
+          lockedUntil: null,
+        };
+        if (have.has(acc.login)) await tx.update(users).set(values).where(eq(users.login, acc.login));
+        else await tx.insert(users).values({ login: acc.login, ...values });
+        lines.push(`${acc.login.padEnd(17)} ${password}`);
+      }
+      mkdirSync(resolve(ROOT, '.data'), { recursive: true });
+      const file = resolve(ROOT, '.data', 'test-accounts.txt');
+      writeFileSync(file, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+      console.log(`Тестовые учётные записи готовы (7 ролей). Логины и пароли: ${file}`);
+    });
+  } finally {
+    await pool.end();
+  }
+}
+
+const command = process.argv[2];
+const run = command === 'create-owner' ? createOwner : command === 'test-accounts' ? testAccounts : null;
+if (!run) {
+  console.error('Команды: create-owner, test-accounts');
+  process.exit(1);
+}
+run().catch((err: unknown) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});

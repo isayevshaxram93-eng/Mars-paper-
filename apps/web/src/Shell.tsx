@@ -1,0 +1,114 @@
+import { canOpenScreen, type Me, type Screen } from '@mars/shared';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Icon, type IconName } from './icons';
+import { LangSwitch, initials } from './ui';
+
+const NAV: Array<{ screen: Screen; icon: IconName }> = [
+  { screen: 'home', icon: 'home' },
+  { screen: 'staff', icon: 'users' },
+  { screen: 'journal', icon: 'file' },
+];
+
+function parseHash(): Screen {
+  const s = window.location.hash.replace(/^#\/?/, '');
+  return s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
+}
+
+/** Текущий раздел из адреса (#/staff). Недоступный раздел открывает «Мои дела». */
+export function useScreen(me: Me): [Screen, (s: Screen) => void] {
+  const [screen, setScreen] = useState<Screen>(parseHash);
+  useEffect(() => {
+    const on = () => {
+      setScreen(parseHash());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  const allowed = canOpenScreen(me, screen) ? screen : 'home';
+  const go = (s: Screen) => {
+    window.location.hash = s === 'home' ? '/' : `/${s}`;
+  };
+  return [allowed, go];
+}
+
+/**
+ * Оболочка по DESIGN.md: бордовый рельс 232 px (до 1180 px — 72 px, только значки),
+ * на телефоне — нижняя навигация 64 px. Каждая роль видит только свои разделы.
+ */
+export function Shell({
+  me,
+  screen,
+  go,
+  title,
+  action,
+  children,
+}: {
+  me: Me;
+  screen: Screen;
+  go: (s: Screen) => void;
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const items = NAV.filter((n) => canOpenScreen(me, n.screen));
+  const link = (s: Screen) => ({
+    href: s === 'home' ? '#/' : `#/${s}`,
+    'aria-current': screen === s ? ('page' as const) : undefined,
+    onClick: (e: React.MouseEvent) => {
+      e.preventDefault();
+      go(s);
+    },
+  });
+
+  return (
+    <div className="app">
+      <aside className="rail">
+        <div className="mark">
+          <img className="logo" src="/mars-paper-logo.svg" alt="Mars Paper" width={176} height={49} />
+          <img className="sign" src="/mars-paper-mark.svg" alt="Mars Paper" width={44} height={38} />
+        </div>
+        <nav className="nav" aria-label={t('nav.label')}>
+          {items.map((n) => (
+            <a key={n.screen} {...link(n.screen)} title={t(`nav.${n.screen}`)}>
+              <Icon name={n.icon} />
+              <span>{t(`nav.${n.screen}`)}</span>
+            </a>
+          ))}
+        </nav>
+        <div className="rail-fill" />
+        <a className="me" {...link('profile')} title={t('nav.profile')}>
+          <span className="ava" aria-hidden="true">
+            {initials(me.fullName)}
+          </span>
+          <span className="who">
+            {me.fullName}
+            <span>{t(`roles.${me.role}`)}</span>
+          </span>
+        </a>
+        <LangSwitch className="lang" me={me} />
+      </aside>
+
+      <main className="main">
+        <header className="top">
+          <img className="brand-m" src="/mars-paper-mark.svg" alt="" width={36} height={31} />
+          <h1>{title}</h1>
+          {action}
+          <LangSwitch className="lang-m" me={me} />
+        </header>
+        <div className="content">{children}</div>
+      </main>
+
+      <nav className="bnav" aria-label={t('nav.label')}>
+        {[...items, { screen: 'profile' as const, icon: 'user' as const }].map((n) => (
+          <a key={n.screen} {...link(n.screen)}>
+            <Icon name={n.icon} />
+            <span>{t(`nav.${n.screen}`)}</span>
+          </a>
+        ))}
+      </nav>
+    </div>
+  );
+}

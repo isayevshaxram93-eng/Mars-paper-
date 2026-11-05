@@ -31,6 +31,24 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().url(),
   TEST_DATABASE_URL: z.string().url().optional(),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+
+  // --- Вход и сеансы (Шаг 2) ---
+  /** Cookie только по HTTPS. В разработке на 127.0.0.1 выключено, при размещении на сервере — включить. */
+  COOKIE_SECURE: z.stringbool().default(false),
+  /** Сеанс заканчивается после стольких часов без работы. */
+  SESSION_IDLE_HOURS: z.coerce.number().min(0.01).max(72).default(12),
+  /** И в любом случае не дольше стольких дней — потом вход заново. */
+  SESSION_MAX_DAYS: z.coerce.number().min(0.01).max(90).default(7),
+  /** Неудачных попыток подряд до временной блокировки входа в учётную запись. */
+  AUTH_MAX_FAILED: z.coerce.number().int().min(3).max(20).default(5),
+  /** На сколько минут закрывается вход после превышения попыток. */
+  AUTH_LOCK_MINUTES: z.coerce.number().min(1).max(1440).default(15),
+  /** Неудачных попыток с одного адреса за AUTH_LOCK_MINUTES до отказа всем входам с него. */
+  AUTH_MAX_FAILED_PER_IP: z.coerce.number().int().min(10).max(1000).default(50),
+  /** Стоимость шифрования пароля scrypt: 2^N. 16 — около 64 МБ памяти и 0,1–0,3 с на вход. */
+  PASSWORD_SCRYPT_LOG_N: z.coerce.number().int().min(10).max(20).default(16),
+  /** За прокси (Caddy) адрес клиента берётся из X-Forwarded-For. В разработке — нет. */
+  TRUST_PROXY: z.stringbool().default(false),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

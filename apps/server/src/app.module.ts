@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from './auth/auth.module';
+import { ConfigModule } from './config/config.module';
 import { DbModule } from './db/db.module';
 import { HealthModule } from './health/health.module';
 
 /**
- * Корневой модуль. Модули Этапа 1 (доступ, клиенты, каталог, склад,
- * заказы, финансы, управление) подключаются здесь по мере готовности шагов.
+ * Корневой модуль. Модули Этапа 1 (клиенты, каталог, склад, заказы,
+ * финансы, управление) подключаются здесь по мере готовности шагов.
  */
-@Module({ imports: [DbModule, HealthModule] })
+@Module({ imports: [ConfigModule, DbModule, AuthModule, HealthModule] })
 export class AppModule {}

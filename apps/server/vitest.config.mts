@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     globalSetup: ['test/global-setup.ts'],
-    env: { NODE_ENV: 'test' },
+    // Пароли в тестах шифруются быстрее (2^12), чтобы тесты шли секунды; в работе 2^16.
+    env: { NODE_ENV: 'test', PASSWORD_SCRYPT_LOG_N: '12', AUTH_MAX_FAILED_PER_IP: '12' },
     testTimeout: 20_000,
     fileParallelism: false,
   },

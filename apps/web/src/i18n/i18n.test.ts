@@ -29,3 +29,16 @@ describe('переводы', () => {
     expect(all).not.toMatch(/[oOgG][‘’'`]/u);
   });
 });
+
+describe('журнал действий', () => {
+  it('у каждого действия журнала есть подпись на обоих языках', async () => {
+    const { AUDIT_ACTIONS } = await import('@mars/shared');
+    for (const action of AUDIT_ACTIONS) {
+      const [group, name] = action.split('.') as [string, string];
+      for (const dict of [ru, uzLatn]) {
+        const text = (dict.journal.actions as Record<string, Record<string, string>>)[group]?.[name];
+        expect(text, action).toBeTruthy();
+      }
+    }
+  });
+});

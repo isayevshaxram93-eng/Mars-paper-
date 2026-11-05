@@ -1,0 +1,101 @@
+import { hasPermission, type HealthReport, type Me } from '@mars/shared';
+import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { fetchHealth } from '../api';
+import { formatDateTime } from '../i18n';
+import { Icon } from '../icons';
+
+function StatusRow({ label, ok, value }: { label: string; ok: boolean | null; value: string }) {
+  const state = ok === null ? 'wait' : ok ? 'ok' : 'bad';
+  return (
+    <div className="srow">
+      <span className="srow-label">{label}</span>
+      <span className={`badge ${state}`}>
+        <i aria-hidden="true" />
+        {value}
+      </span>
+    </div>
+  );
+}
+
+/** Состояние сервера и базы — для владельца (он отвечает за копии и работу программы). */
+function SystemStatus() {
+  const { t, i18n } = useTranslation();
+  const health = useQuery<HealthReport>({
+    queryKey: ['health'],
+    queryFn: ({ signal }) => fetchHealth(signal),
+    refetchInterval: 30_000,
+  });
+  const data = health.data;
+  const serverOk = health.isPending ? null : !health.isError;
+  const dbOk = health.isPending ? null : Boolean(data?.database.ok);
+  const okText = (v: boolean | null) => (v === null ? t('status.loading') : v ? t('status.ok') : t('status.fail'));
+  return (
+    <section className="panel" aria-labelledby="st-title">
+      <div className="ph">
+        <h2 id="st-title">{t('status.title')}</h2>
+        <button type="button" className="btn sm" onClick={() => void health.refetch()} disabled={health.isFetching}>
+          {t('status.retry')}
+        </button>
+      </div>
+      <div className="pb rows">
+        <StatusRow label={t('status.server')} ok={serverOk} value={okText(serverOk)} />
+        <StatusRow label={t('status.database')} ok={dbOk} value={okText(dbOk)} />
+        {data?.database.ok && (
+          <div className="srow">
+            <span className="srow-label">{t('status.migrations')}</span>
+            <span className="num">{data.database.migrationsApplied}</span>
+          </div>
+        )}
+        {data && (
+          <>
+            <div className="srow">
+              <span className="srow-label">{t('status.version')}</span>
+              <span className="num">{data.version}</span>
+            </div>
+            <div className="srow">
+              <span className="srow-label">{t('status.checked')}</span>
+              <span className="num">{formatDateTime(data.time, i18n.language, true)}</span>
+            </div>
+          </>
+        )}
+      </div>
+      {dbOk === false && <p className="note">{t('status.hint')}</p>}
+    </section>
+  );
+}
+
+/** Экран 2 «Мои дела». Рабочие списки по ролям появятся вместе с клиентами и заказами. */
+export function HomeScreen({ me }: { me: Me }) {
+  const { t } = useTranslation();
+  const now: string[] = [t('home.now.login'), t('home.now.language')];
+  if (hasPermission(me, 'staff.manage')) now.push(t('home.now.staff'));
+  if (hasPermission(me, 'journal.view')) now.push(t('home.now.journal'));
+  return (
+    <>
+      <section className="panel" aria-labelledby="hello">
+        <div className="pb hello">
+          <h2 id="hello">{t('home.hello', { name: me.fullName })}</h2>
+          <p>{t('home.role', { role: t(`roles.${me.role}`) })}</p>
+        </div>
+      </section>
+      <section className="panel" aria-labelledby="now-title">
+        <div className="ph">
+          <h2 id="now-title">{t('home.nowTitle')}</h2>
+        </div>
+        <ul className="ticks">
+          {now.map((line) => (
+            <li key={line}>
+              <Icon name="check" />
+              {line}
+            </li>
+          ))}
+        </ul>
+        <p className="note">
+          <b>{t('home.soonTitle')}.</b> {t('home.soon')}
+        </p>
+      </section>
+      {me.role === 'owner' && <SystemStatus />}
+    </>
+  );
+}

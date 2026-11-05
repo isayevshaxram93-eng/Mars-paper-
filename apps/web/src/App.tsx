@@ -1,128 +1,90 @@
-import type { HealthReport, Locale } from '@mars/shared';
-import { useQuery } from '@tanstack/react-query';
+import type { Me } from '@mars/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { fetchHealth } from './api';
+import { ApiError, api } from './api';
 import { setLocale } from './i18n';
+import { Icon } from './icons';
+import { FirstPasswordScreen, LoginScreen } from './screens/AuthScreens';
+import { HomeScreen } from './screens/Home';
+import { JournalScreen } from './screens/Journal';
+import { ProfileScreen } from './screens/Profile';
+import { StaffScreen, type StaffPanel } from './screens/Staff';
+import { Shell, useScreen } from './Shell';
+import { errorText } from './ui';
 
-function LangSwitch({ className }: { className: string }) {
-  const { t, i18n } = useTranslation();
-  const current = i18n.language as Locale;
-  const options: Array<[Locale, string]> = [
-    ['ru', t('lang.ru')],
-    ['uz-Latn', t('lang.uz')],
-  ];
+function Workspace({ me }: { me: Me }) {
+  const { t } = useTranslation();
+  const [screen, go] = useScreen(me);
+  const [staffPanel, setStaffPanel] = useState<StaffPanel>({ kind: 'none' });
+  const title = t(`nav.${screen}`);
+
+  const action =
+    screen === 'staff' ? (
+      <button type="button" className="btn primary" onClick={() => setStaffPanel({ kind: 'create' })}>
+        <Icon name="userplus" />
+        <span className="lbl">{t('staff.add')}</span>
+      </button>
+    ) : undefined;
+
   return (
-    <div className={className} role="group" aria-label={t('lang.label')}>
-      {options.map(([code, label]) => (
-        <button key={code} type="button" aria-pressed={current === code} onClick={() => void setLocale(code)}>
-          {label}
-        </button>
-      ))}
-    </div>
+    <Shell me={me} screen={screen} go={go} title={title} action={action}>
+      {screen === 'home' && <HomeScreen me={me} />}
+      {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
+      {screen === 'journal' && <JournalScreen />}
+      {screen === 'profile' && <ProfileScreen me={me} />}
+    </Shell>
   );
 }
 
-function StatusRow({ label, ok, value }: { label: string; ok: boolean | null; value: string }) {
-  const state = ok === null ? 'wait' : ok ? 'ok' : 'bad';
-  return (
-    <div className="srow">
-      <span className="srow-label">{label}</span>
-      <span className={`badge ${state}`}>
-        <i aria-hidden="true" />
-        {value}
-      </span>
-    </div>
-  );
-}
-
-function formatTime(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale === 'uz-Latn' ? 'uz-Latn-UZ' : 'ru-RU', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(new Date(iso));
-}
-
+/**
+ * Что показать: вход, смену временного пароля или рабочие разделы.
+ * Если сервер ответил «сеанс завершён» на любой запрос — снова экран входа.
+ */
 export function App() {
-  const { t, i18n } = useTranslation();
-  const health = useQuery<HealthReport>({
-    queryKey: ['health'],
-    queryFn: ({ signal }) => fetchHealth(signal),
-    refetchInterval: 30_000,
-  });
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const me = useQuery({ queryKey: ['me'], queryFn: ({ signal }) => api.me(signal), staleTime: 60_000 });
 
-  const data = health.data;
-  const serverOk = health.isPending ? null : !health.isError;
-  const dbOk = health.isPending ? null : Boolean(data?.database.ok);
-  const okText = (v: boolean | null) => (v === null ? t('status.loading') : v ? t('status.ok') : t('status.fail'));
+  // Язык из профиля сотрудника (К-4) применяется при каждом входе и на каждом устройстве.
+  useEffect(() => {
+    if (me.data) void setLocale(me.data.locale);
+  }, [me.data?.locale]);
 
-  return (
-    <div className="app">
-      <aside className="rail">
-        <div className="mark">
-          <img className="logo" src="/mars-paper-logo.svg" alt="Mars Paper" width={176} height={49} />
-          <img className="sign" src="/mars-paper-mark.svg" alt="Mars Paper" width={44} height={38} />
-        </div>
-        <div className="rail-fill" />
-        <LangSwitch className="lang" />
-      </aside>
+  // Любой ответ 401 (сеанс истёк, сотрудника заблокировали) возвращает на экран входа.
+  useEffect(() => {
+    const unsub = qc.getQueryCache().subscribe((e) => {
+      const err = e.query.state.error;
+      if (err instanceof ApiError && err.status === 401 && e.query.queryKey[0] !== 'me') {
+        qc.setQueryData(['me'], null);
+      }
+    });
+    const unsubM = qc.getMutationCache().subscribe((e) => {
+      const err = e.mutation?.state.error;
+      if (err instanceof ApiError && err.status === 401) qc.setQueryData(['me'], null);
+      if (err instanceof ApiError && err.code === 'PASSWORD_CHANGE_REQUIRED') void qc.invalidateQueries({ queryKey: ['me'] });
+    });
+    return () => {
+      unsub();
+      unsubM();
+    };
+  }, [qc]);
 
-      <main className="main">
-        <header className="top">
-          <img className="brand-m" src="/mars-paper-mark.svg" alt="" width={36} height={31} />
-          <h1>{t('app.title')}</h1>
-          <LangSwitch className="lang-m" />
-        </header>
-
-        <div className="content">
-          <p className="lead">{t('app.lead')}</p>
-
-          <section className="panel" aria-labelledby="st-title">
-            <div className="ph">
-              <h2 id="st-title">{t('status.title')}</h2>
-              <button type="button" className="btn" onClick={() => void health.refetch()} disabled={health.isFetching}>
-                {t('status.retry')}
-              </button>
-            </div>
-            <div className="pb rows">
-              <StatusRow label={t('status.server')} ok={serverOk} value={okText(serverOk)} />
-              <StatusRow label={t('status.database')} ok={dbOk} value={okText(dbOk)} />
-              {data?.database.ok && (
-                <>
-                  <div className="srow">
-                    <span className="srow-label">PostgreSQL</span>
-                    <span className="num">{data.database.serverVersion}</span>
-                  </div>
-                  <div className="srow">
-                    <span className="srow-label">{t('status.migrations')}</span>
-                    <span className="num">{data.database.migrationsApplied}</span>
-                  </div>
-                </>
-              )}
-              {data && (
-                <>
-                  <div className="srow">
-                    <span className="srow-label">{t('status.version')}</span>
-                    <span className="num">{data.version}</span>
-                  </div>
-                  <div className="srow">
-                    <span className="srow-label">{t('status.checked')}</span>
-                    <span className="num">{formatTime(data.time, i18n.language)}</span>
-                  </div>
-                </>
-              )}
-            </div>
-            {dbOk === false && <p className="note">{t('status.hint')}</p>}
-          </section>
-
-          <section className="panel" aria-labelledby="nx-title">
-            <div className="ph">
-              <h2 id="nx-title">{t('next.title')}</h2>
-            </div>
-            <p className="pb body">{t('next.body')}</p>
-          </section>
-        </div>
-      </main>
-    </div>
-  );
+  if (me.isPending) return <div className="boot" aria-busy="true" />;
+  if (me.isError) {
+    return (
+      <div className="boot">
+        <p className="err" role="alert">
+          <Icon name="alert" />
+          {errorText(t, me.error)}
+        </p>
+        <button type="button" className="btn" onClick={() => void me.refetch()}>
+          {t('common.retry')}
+        </button>
+      </div>
+    );
+  }
+  if (!me.data) return <LoginScreen />;
+  if (me.data.mustChangePassword) return <FirstPasswordScreen me={me.data} />;
+  return <Workspace me={me.data} />;
 }
