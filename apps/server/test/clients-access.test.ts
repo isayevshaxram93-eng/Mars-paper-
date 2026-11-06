@@ -97,9 +97,24 @@ describe('клиенты: кто что видит (ТЗ 1.1, раздел 8; �
 
     await agents.chief_manager.post(`/api/client-access/requests/${mine[0].id}/decide`).send({ decision: 'one_time' }).expect(204);
     const card = await agents.manager.get(`/api/clients/${clientB}`).expect(200);
-    expect(card.body).toMatchObject({ canEdit: false, manager: { id: mgrB.id } });
-    // Разовое разрешение — только просмотр, без изменения данных клиента
+    // К3-2: карточку видно, заказ оформить можно, основные данные менять нельзя
+    expect(card.body).toMatchObject({ canEdit: false, canOrder: true, oneTimeAccess: true, manager: { id: mgrB.id } });
+    await agents.manager.patch(`/api/clients/${clientB}`).send({ ...fakeClient(), version: card.body.version }).expect(403);
     await agents.manager.post(`/api/clients/${clientB}/branches`).send({ name: 'Филиал' }).expect(403);
+    await agents.manager.post(`/api/clients/${clientB}/contacts`).send({ fullName: 'Чужой', roles: [] }).expect(403);
+    // Разрешение выдал главный менеджер — это видно в журнале
+    const { rows } = await t.pool.query(
+      `select a.action, u.role from audit_log a join users u on u.id = a.actor_id
+        where a.object_id = $1 and a.action in ('client.access_requested', 'client.access_decided') order by a.id`,
+      [clientB],
+    );
+    expect(rows.slice(-2)).toEqual([
+      { action: 'client.access_requested', role: 'manager' },
+      { action: 'client.access_decided', role: 'chief_manager' },
+    ]);
+    // Погашенное разрешение (после заказа, шаг «Заказы») доступ закрывает
+    await t.pool.query(`update client_access_grants set used_at = now() where manager_id = $1 and client_id = $2 and one_time`, [users.manager.id, clientB]);
+    await agents.manager.get(`/api/clients/${clientB}`).expect(404);
     // Решённый запрос повторно не решается
     await agents.chief_manager.post(`/api/client-access/requests/${mine[0].id}/decide`).send({ decision: 'transfer' }).expect(409);
   });
@@ -126,7 +141,7 @@ describe('клиенты: кто что видит (ТЗ 1.1, раздел 8; �
       .expect(201);
     expect(ids(await v.get('/api/clients'))).toContain(clientB);
     const card = await v.get(`/api/clients/${clientB}`).expect(200);
-    expect(card.body.canEdit).toBe(false);
+    expect(card.body).toMatchObject({ canEdit: false, canOrder: false });
     await v.patch(`/api/clients/${clientB}`).send({ ...fakeClient(), version: card.body.version }).expect(403);
 
     await agents.chief_manager.post(`/api/client-access/grants/${g.body.id}/revoke`).expect(204);
@@ -145,8 +160,12 @@ describe('клиенты: кто что видит (ТЗ 1.1, раздел 8; �
     await agents.chief_manager.put(`/api/clients/${id}/branches/${branch.body.id}/manager`).send({ managerId: users.manager.id }).expect(204);
 
     const card = await agents.manager.get(`/api/clients/${id}`).expect(200);
-    expect(card.body.canEdit).toBe(false);
+    // К3-4: контакты, водители и разговоры — да; основные данные — нет
+    expect(card.body).toMatchObject({ canEdit: false, canWork: true, canOrder: true });
     expect(card.body.branches[0].manager.id).toBe(users.manager.id);
+    await agents.manager.post(`/api/clients/${id}/drivers`).send({ fullName: 'Водитель филиала' }).expect(201);
+    await agents.manager.post(`/api/clients/${id}/calls`).send({ result: 'no_need' }).expect(204);
+    await agents.manager.post(`/api/clients/${id}/branches`).send({ name: 'Ещё филиал' }).expect(403);
     await agents.manager
       .post(`/api/clients/${id}/contacts`)
       .send({ fullName: 'Кладовщик филиала', branchId: branch.body.id, roles: ['receiving'] })

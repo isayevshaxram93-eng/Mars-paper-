@@ -1,5 +1,5 @@
 /**
- * Клиенты — ТЗ 1.1, раздел 3.1; ТЗ 01, раздел 3 (№26, №28, №29, №78, №85, №86, №88–91).
+ * Клиенты — ТЗ 1.1, раздел 3.1; ТЗ 01, раздел 3 (№26, №28, №29, №78, №85, №88–91) и решения К3-1…К3-6 (docs/11).
  * Общие для сервера и интерфейса типы, правила проверки и нормализации.
  */
 
@@ -11,13 +11,9 @@ export type ClientStatus = (typeof CLIENT_STATUSES)[number];
 export const CONTACT_ROLES = ['orders', 'payment', 'receiving'] as const;
 export type ContactRole = (typeof CONTACT_ROLES)[number];
 
-/** Результат разговора с неактивным клиентом (№86): три готовых причины или своя. */
+/** Результат разговора с клиентом: три готовых варианта или свой (история разговоров, К3-4). */
 export const CALL_RESULTS = ['plans_order', 'competitor', 'no_need', 'other'] as const;
 export type CallResult = (typeof CALL_RESULTS)[number];
-
-/** Пороги «без покупок» (№86). */
-export const INACTIVE_DAYS = [30, 60, 90] as const;
-export type InactiveDays = (typeof INACTIVE_DAYS)[number];
 
 /** Решение по запросу на чужого клиента (№29). */
 export const ACCESS_DECISIONS = ['one_time', 'transfer', 'refuse'] as const;
@@ -100,9 +96,6 @@ export interface ClientRow {
   branches: number;
   lastPurchaseAt: string | null;
   createdAt: string;
-  /** Дней без покупок (с последней покупки или с подтверждения, если покупок не было). */
-  daysInactive: number | null;
-  lastCall: { at: string; result: CallResult; nextContactDate: string | null } | null;
   /** Почему менеджер видит чужого клиента: доступ от главного менеджера. */
   access: 'own' | 'branch' | 'grant' | 'one_time' | 'all';
 }
@@ -162,9 +155,12 @@ export interface ClientCard {
   requestedBy: string | null;
   createdAt: string;
   lastPurchaseAt: string | null;
-  daysInactive: number | null;
   version: number;
   canEdit: boolean;
+  /** Можно оформить заказ: свой клиент, филиал, руководитель или разовое разрешение (К3-2). */
+  canOrder: boolean;
+  /** Доступ по разовому разрешению главного менеджера (К3-2). */
+  oneTimeAccess: boolean;
   /** Можно вести контакты, водителей и разговоры (в том числе менеджеру филиала). */
   canWork: boolean;
   /** Главный менеджер или владелец: подтверждение, передача. */
@@ -181,6 +177,8 @@ export interface ClientCard {
 /** Совпадение при проверке дублей (№88). */
 export interface DuplicateMatch {
   field: 'name' | 'phone' | 'inn';
+  /** Телефон и ИНН — настоящий дубль, сохранить нельзя. Имя — только предупреждение (К3-3). */
+  blocking: boolean;
   clientId: string;
   name: string;
   status: ClientStatus;
@@ -219,5 +217,4 @@ export interface ClientsSummary {
   pendingMine: number;
   pendingToConfirm: number;
   accessRequests: number;
-  inactive30: number;
 }

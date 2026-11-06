@@ -57,6 +57,7 @@ export const ERROR_CODES = [
   'LOGIN_TAKEN',
   'NOT_FOUND',
   'DUPLICATE',
+  'NAME_MATCH',
   'CONFLICT',
   'BAD_REQUEST',
 ] as const;

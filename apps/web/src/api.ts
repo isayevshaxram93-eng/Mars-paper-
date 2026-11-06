@@ -119,9 +119,9 @@ export const api = {
   client: (id: string, signal?: AbortSignal) => call<ClientCard>('GET', `/clients/${id}`, undefined, signal),
   checkDuplicates: (body: { name?: string; phone?: string; inn?: string; excludeId?: string }) =>
     call<DuplicateMatch[]>('POST', '/clients/check-duplicates', body),
-  createClient: (body: ClientFields & { managerId?: string | null }) =>
+  createClient: (body: ClientFields & { managerId?: string | null; acceptNameMatch?: boolean }) =>
     call<{ id: string; status: 'pending' | 'active' }>('POST', '/clients', body),
-  updateClient: (id: string, body: ClientFields & { version: number }) => call<void>('PATCH', `/clients/${id}`, body),
+  updateClient: (id: string, body: ClientFields & { version: number; acceptNameMatch?: boolean }) => call<void>('PATCH', `/clients/${id}`, body),
   confirmClient: (id: string, managerId: string) => call<void>('POST', `/clients/${id}/confirm`, { managerId }),
   rejectClient: (id: string, reason: string) => call<void>('POST', `/clients/${id}/reject`, { reason }),
   transferClients: (clientIds: string[], toManagerId: string, reason?: string) =>

@@ -41,7 +41,7 @@ const phone = (v: string | null) => (v ? normalizePhone(v) : null);
 const plate = (v: string | null) => clean(v)?.toUpperCase() ?? null;
 
 /**
- * Филиалы (№90–91), контакты (№89), водители (№78) и разговоры (№86).
+ * Филиалы (№90–91), контакты (№89), водители (№78) и история разговоров (К3-4).
  * Удаление — только скрытие: будущие заказы и накладные сохраняют ссылки.
  */
 @Injectable()
@@ -238,7 +238,7 @@ export class ClientDetailsService {
     await this.log(ctx, clientId, 'client.driver_removed', ip, { driverId: id, fullName: before.fullName, vehiclePlate: before.vehiclePlate });
   }
 
-  // ---------- Разговоры (№86, П-18) ----------
+  // ---------- История разговоров (К3-4, П-18) ----------
 
   /** Результат разговора и необязательная дата следующего контакта — без напоминаний и календаря (№87). */
   async logCall(ctx: AuthContext, clientId: string, input: CallInput, ip: string | null): Promise<void> {

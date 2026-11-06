@@ -473,3 +473,20 @@ td.cl-r .sub {
     margin: 0;
   }
 }
+
+/* Список однофамильцев в предупреждении (К3-3). */
+.dup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 26px;
+}
+.dup-list li {
+  gap: 6px;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.dup-list .btn.quiet {
+  padding: 0;
+  height: auto;
+}

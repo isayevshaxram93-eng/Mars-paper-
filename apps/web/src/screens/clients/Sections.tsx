@@ -395,7 +395,7 @@ export function DriversSection({ card, canWork }: { card: ClientCard; canWork: b
   );
 }
 
-// ---------- Разговоры (№86, П-18) ----------
+// ---------- История разговоров (К3-4, П-18) ----------
 
 function today(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date());

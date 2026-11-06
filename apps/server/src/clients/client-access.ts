@@ -116,3 +116,21 @@ export async function requireAccess(
 export function atLeast(level: AccessLevel, need: AccessLevel): boolean {
   return RANK[level] >= RANK[need];
 }
+
+/**
+ * Можно ли оформить клиенту заказ (К3-2): свой клиент, свой филиал, доступ «с изменением»,
+ * руководитель — или разовое разрешение главного менеджера. Доступ «только просмотр» — нет.
+ */
+export function canOrder(access: ResolvedAccess): boolean {
+  return atLeast(access.level, 'work') || access.source === 'one_time';
+}
+
+/**
+ * Для шага «Заказы»: проверка права оформить заказ. Разовое разрешение (К3-2) нужно погасить
+ * в той же транзакции, что и создание заказа: client_access_grants.used_at = now().
+ */
+export async function requireOrderAccess(pool: Pool, ctx: AuthContext, clientId: string): Promise<ResolvedAccess> {
+  const access = await requireAccess(pool, ctx, clientId, 'view');
+  if (!canOrder(access)) throw Errors.forbidden();
+  return access;
+}

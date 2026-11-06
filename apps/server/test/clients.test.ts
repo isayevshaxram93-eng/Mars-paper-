@@ -89,25 +89,62 @@ describe('клиенты: заявка, подтверждение, дубли, 
     await gm.post('/api/clients').send({ ...fakeClient(), managerId: cashier.id }).expect(400);
   });
 
-  it('дубли по названию, телефону и ИНН запрещены — даже в другой записи (№88)', async () => {
+  it('настоящие дубли по телефону и ИНН запрещены — даже в другой записи (№88, К3-3)', async () => {
     const first = fakeClient({ name: 'ООО «Гама-Принт Тест»' });
     const id = await addClient(gm, mgrA.id, first);
 
-    const byName = await b.post('/api/clients').send(fakeClient({ name: 'гама принт тест' })).expect(409);
-    expect(byName.body.code).toBe('DUPLICATE');
-    expect(byName.body.duplicates[0]).toMatchObject({ field: 'name', clientId: id, canOpen: false });
-    expect(byName.body.duplicates[0].managerName).toBeTruthy();
-
     const digits = first.phone.replace(/\D/g, '').slice(3);
     const byPhone = await b.post('/api/clients').send(fakeClient({ phone: digits })).expect(409);
-    expect(byPhone.body.duplicates[0].field).toBe('phone');
+    expect(byPhone.body.code).toBe('DUPLICATE');
+    expect(byPhone.body.duplicates[0]).toMatchObject({ field: 'phone', clientId: id, canOpen: false, blocking: true });
+    expect(byPhone.body.duplicates[0].managerName).toBeTruthy();
+    // Подтверждение «это другой клиент» не обходит запрет по телефону
+    await b.post('/api/clients').send(fakeClient({ phone: digits, acceptNameMatch: true })).expect(409);
 
     const byInn = await b.post('/api/clients').send(fakeClient({ inn: first.inn.split('').join(' ') })).expect(409);
-    expect(byInn.body.duplicates[0].field).toBe('inn');
+    expect(byInn.body.duplicates[0]).toMatchObject({ field: 'inn', blocking: true });
 
     // Свой клиент: можно открыть
     const own = await a.post('/api/clients/check-duplicates').send({ phone: first.phone }).expect(200);
     expect(own.body[0]).toMatchObject({ field: 'phone', canOpen: true });
+  });
+
+  it('одинаковое ФИО при разных телефоне и ИНН: предупреждение, затем регистрация с подтверждением (К3-3)', async () => {
+    const name = `Тестов Тест ${Date.now()}`;
+    const firstId = await addClient(gm, mgrA.id, { name });
+
+    // Без подтверждения — предупреждение о возможном дубле, клиент не создан
+    const warn = await b.post('/api/clients').send(fakeClient({ name: name.toUpperCase() })).expect(409);
+    expect(warn.body.code).toBe('NAME_MATCH');
+    expect(warn.body.duplicates[0]).toMatchObject({ field: 'name', clientId: firstId, blocking: false });
+
+    const check = await b.post('/api/clients/check-duplicates').send({ name }).expect(200);
+    expect(check.body[0]).toMatchObject({ field: 'name', blocking: false });
+
+    // Менеджер подтверждает «это другой клиент» — заявка принята, подтверждение в журнале
+    const ok = await b.post('/api/clients').send(fakeClient({ name, acceptNameMatch: true })).expect(201);
+    const { rows } = await t.pool.query(`select new_values from audit_log where object_id = $1 and action = 'client.requested'`, [ok.body.id]);
+    expect(rows[0].new_values.sameNameConfirmed).toEqual([firstId]);
+
+    // Главный менеджер подтверждает заявку — в базе два клиента с одним ФИО
+    await gm.post(`/api/clients/${ok.body.id}/confirm`).send({ managerId: mgrB.id }).expect(204);
+    const list = await gm.get(`/api/clients?q=${encodeURIComponent(name)}`).expect(200);
+    expect(list.body.rows).toHaveLength(2);
+
+    // Правка других полей однофамильца не требует повторного подтверждения
+    const card = (await b.get(`/api/clients/${ok.body.id}`)).body;
+    await b.patch(`/api/clients/${ok.body.id}`).send({ name: card.name, phone: card.phone, inn: card.inn, address: 'Другой адрес', version: card.version }).expect(204);
+  });
+
+  it('переименование в существующее имя тоже требует подтверждения', async () => {
+    const taken = `Занятое Имя ${Date.now()}`;
+    await addClient(gm, mgrA.id, { name: taken });
+    const id = await addClient(gm, mgrA.id);
+    const card = (await a.get(`/api/clients/${id}`)).body;
+    const body = { name: taken, phone: card.phone, inn: card.inn, address: card.address, version: card.version };
+    const res = await a.patch(`/api/clients/${id}`).send(body).expect(409);
+    expect(res.body.code).toBe('NAME_MATCH');
+    await a.patch(`/api/clients/${id}`).send({ ...body, acceptNameMatch: true }).expect(204);
   });
 
   it('отклонённая заявка не мешает добавить клиента правильно', async () => {

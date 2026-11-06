@@ -9,7 +9,7 @@ import {
   type ClientsSummary,
   type ContactRole,
   type DuplicateMatch,
-  type InactiveDays,
+
   type ManagerRef,
 } from '@mars/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -26,6 +26,7 @@ import {
   MANAGER_VISIBLE,
   atLeast,
   canManageClients,
+  canOrder,
   requireAccess,
   resolveAccess,
   type AccessLevel,
@@ -41,7 +42,6 @@ export interface ClientInput {
 export interface ListFilter {
   q?: string;
   view: 'all' | 'pending' | 'mine_requests';
-  inactive?: InactiveDays;
   managerId?: string;
   limit: number;
 }
@@ -54,6 +54,26 @@ function duplicateError(matches: DuplicateMatch[]): AppError {
   const fields: Record<string, string> = {};
   for (const m of matches) fields[m.field] = 'duplicate';
   return new AppError(HttpStatus.CONFLICT, 'DUPLICATE', 'Такой клиент уже есть', { fields, duplicates: matches });
+}
+
+/** Совпало только имя (К3-3): возможно, это другой клиент — нужно подтверждение сотрудника. */
+function nameMatchError(matches: DuplicateMatch[]): AppError {
+  return new AppError(HttpStatus.CONFLICT, 'NAME_MATCH', 'Клиент с таким названием уже есть', {
+    fields: { name: 'name_match' },
+    duplicates: matches,
+  });
+}
+
+/**
+ * Проверка перед сохранением (№88, К3-3): совпадение телефона или ИНН — отказ,
+ * совпадение только имени — отказ, пока сотрудник не подтвердит «Это другой клиент».
+ * Возвращает id клиентов с тем же именем, которые сотрудник подтвердил как другие.
+ */
+function checkMatches(matches: DuplicateMatch[], acceptNameMatch: boolean): string[] {
+  const blocking = matches.filter((m) => m.blocking);
+  if (blocking.length) throw duplicateError(blocking);
+  if (matches.length && !acceptNameMatch) throw nameMatchError(matches);
+  return matches.map((m) => m.clientId);
 }
 
 export const conflictError = () =>
@@ -96,11 +116,6 @@ export class ClientsService {
     else if (f.view === 'mine_requests') where.push(`c.status <> 'active' and c.requested_by = $1`);
     else where.push(`c.status = 'active'`);
 
-    if (f.inactive) {
-      where.push(`coalesce(c.last_purchase_at, c.active_since) <= now() - make_interval(days => ${p(f.inactive)})`);
-      // Менеджеру — его собственные клиенты: «уведомление менеджеру» (№86).
-      if (!manage) where.push(`c.responsible_manager_id = $1`);
-    }
     if (f.managerId && manage) where.push(`c.responsible_manager_id = ${p(f.managerId)}`);
 
     const q = f.q?.trim();
@@ -117,23 +132,16 @@ export class ClientsService {
       where.push(`(${parts.join(' or ')})`);
     }
 
-    const order = f.inactive ? 'days_inactive desc nulls last, c.name' : 'c.name';
     const limit = Math.min(f.limit, LIST_LIMIT);
     const { rows } = await this.pool.query(
       `select c.id, c.name, c.phone, c.status, c.last_purchase_at, c.created_at,
               m.id as manager_id, m.full_name as manager_name, m.status as manager_status,
               (select count(*)::int from client_branches b where b.client_id = c.id and b.archived_at is null) as branches,
-              case when c.status = 'active'
-                   then floor(extract(epoch from now() - coalesce(c.last_purchase_at, c.active_since)) / 86400)::int end
-                as days_inactive,
-              lc.at as call_at, lc.result as call_result, lc.next_contact_date::text as call_next,
               ${manage ? `'all'` : MANAGER_SOURCE} as access
          from clients c
          left join users m on m.id = c.responsible_manager_id
-         left join lateral (select at, result, next_contact_date from client_calls cl
-                             where cl.client_id = c.id order by cl.at desc limit 1) lc on true
         where ${where.join(' and ')}
-        order by ${order}
+        order by c.name
         limit ${limit + 1}`,
       params,
     );
@@ -149,8 +157,6 @@ export class ClientsService {
         branches: r.branches,
         lastPurchaseAt: r.last_purchase_at?.toISOString() ?? null,
         createdAt: r.created_at.toISOString(),
-        daysInactive: r.days_inactive,
-        lastCall: r.call_at ? { at: r.call_at.toISOString(), result: r.call_result, nextContactDate: r.call_next } : null,
         access: r.access,
       })),
     };
@@ -162,10 +168,7 @@ export class ClientsService {
       `select
          (select count(*)::int from clients where status = 'pending' and requested_by = $1) as "pendingMine",
          ${manage ? `(select count(*)::int from clients where status = 'pending')` : '0'} as "pendingToConfirm",
-         ${manage ? `(select count(*)::int from client_access_requests where status = 'pending')` : '0'} as "accessRequests",
-         (select count(*)::int from clients c where c.status = 'active'
-            and coalesce(c.last_purchase_at, c.active_since) <= now() - interval '30 days'
-            ${manage ? '' : 'and c.responsible_manager_id = $1'}) as "inactive30"`,
+         ${manage ? `(select count(*)::int from client_access_requests where status = 'pending')` : '0'} as "accessRequests"`,
       [ctx.user.id],
     );
     return rows[0]!;
@@ -197,21 +200,24 @@ export class ClientsService {
                           and r.requested_by = $3 and r.status = 'pending') as request_pending
            from clients c left join users m on m.id = c.responsible_manager_id
           where ${column} = $1 and c.status <> 'rejected' and ($2::uuid is null or c.id <> $2::uuid)
-          limit 1`,
+          order by c.created_at
+          limit ${field === 'name' ? 3 : 1}`,
         [value, excludeId ?? null, ctx.user.id],
       );
-      const r = rows[0];
-      if (!r) continue;
-      const access = await resolveAccess(this.pool, ctx, r.id);
-      out.push({
-        field,
-        clientId: r.id,
-        name: r.name,
-        status: r.status,
-        managerName: r.manager_name,
-        canOpen: access !== null,
-        requestPending: r.request_pending,
-      });
+      for (const r of rows) {
+        const access = await resolveAccess(this.pool, ctx, r.id);
+        out.push({
+          field,
+          // К3-3: телефон и ИНН — настоящий дубль; имя — только предупреждение.
+          blocking: field !== 'name',
+          clientId: r.id,
+          name: r.name,
+          status: r.status,
+          managerName: r.manager_name,
+          canOpen: access !== null,
+          requestPending: r.request_pending,
+        });
+      }
     }
     return out;
   }
@@ -221,10 +227,7 @@ export class ClientsService {
   async card(ctx: AuthContext, id: string): Promise<ClientCard> {
     const access = await requireAccess(this.pool, ctx, id, 'view');
     const { rows } = await this.pool.query(
-      `select c.*, m.full_name as manager_name, m.status as manager_status, rq.full_name as requested_name,
-              case when c.status = 'active'
-                   then floor(extract(epoch from now() - coalesce(c.last_purchase_at, c.active_since)) / 86400)::int end
-                as days_inactive
+      `select c.*, m.full_name as manager_name, m.status as manager_status, rq.full_name as requested_name
          from clients c
          left join users m on m.id = c.responsible_manager_id
          left join users rq on rq.id = c.requested_by
@@ -283,11 +286,12 @@ export class ClientsService {
       requestedBy: c.requested_name,
       createdAt: c.created_at.toISOString(),
       lastPurchaseAt: c.last_purchase_at?.toISOString() ?? null,
-      daysInactive: c.days_inactive,
       version: c.version,
       canEdit: atLeast(level, 'edit') && c.status !== 'rejected',
       canManage: level === 'manage',
       canWork: atLeast(level, 'work') && c.status !== 'rejected',
+      canOrder: c.status === 'active' && canOrder(access),
+      oneTimeAccess: access.source === 'one_time',
       branches: branches.rows.map((b) => ({
         id: b.id,
         name: b.name,
@@ -334,6 +338,7 @@ export class ClientsService {
     ctx: AuthContext,
     input: ClientInput,
     managerId: string | null,
+    acceptNameMatch: boolean,
     ip: string | null,
   ): Promise<{ id: string; status: 'pending' | 'active' }> {
     const manage = canManageClients(ctx);
@@ -342,8 +347,7 @@ export class ClientsService {
       await this.assertManager(managerId);
     }
     const values = this.prepare(input);
-    const dups = await this.findDuplicates(ctx, input);
-    if (dups.length) throw duplicateError(dups);
+    const sameName = checkMatches(await this.findDuplicates(ctx, input), acceptNameMatch);
 
     const now = new Date();
     try {
@@ -357,7 +361,6 @@ export class ClientsService {
             responsibleManagerId: manage ? managerId : null,
             decidedBy: manage ? ctx.user.id : null,
             decidedAt: manage ? now : null,
-            activeSince: manage ? now : null,
           })
           .returning({ id: clients.id });
         if (manage) {
@@ -368,14 +371,15 @@ export class ClientsService {
           action: manage ? 'client.created' : 'client.requested',
           objectType: 'client',
           objectId: row!.id,
-          newValues: { ...input, ...(manage ? { managerId } : {}) },
+          // Подтверждение «это другой клиент» при совпадении имени сохраняется в журнале (К3-3).
+          newValues: { ...input, ...(manage ? { managerId } : {}), ...(sameName.length ? { sameNameConfirmed: sameName } : {}) },
           ip,
         });
         return { id: row!.id, status: manage ? ('active' as const) : ('pending' as const) };
       });
     } catch (err) {
       // Два менеджера одновременно ввели одного клиента: второй получает те же совпадения.
-      if (isUniqueViolation(err)) throw duplicateError(await this.findDuplicates(ctx, input));
+      if (isUniqueViolation(err)) throw duplicateError((await this.findDuplicates(ctx, input)).filter((m) => m.blocking));
       throw err;
     }
   }
@@ -411,7 +415,6 @@ export class ClientsService {
           responsibleManagerId: managerId,
           decidedBy: ctx.user.id,
           decidedAt: now,
-          activeSince: now,
           updatedAt: now,
           version: sql`${clients.version} + 1`,
         })
@@ -454,15 +457,25 @@ export class ClientsService {
   // ---------- Изменение ----------
 
   /** Изменение основных данных. Чужие изменения не затираются: сверяется номер версии. */
-  async update(ctx: AuthContext, id: string, input: ClientInput, version: number, ip: string | null): Promise<void> {
+  async update(
+    ctx: AuthContext,
+    id: string,
+    input: ClientInput,
+    version: number,
+    acceptNameMatch: boolean,
+    ip: string | null,
+  ): Promise<void> {
     await requireAccess(this.pool, ctx, id, 'edit');
     const [before] = await this.db.select().from(clients).where(eq(clients.id, id));
     if (!before) throw Errors.notFound();
     if (before.status === 'rejected') throw Errors.forbidden();
     if (before.version !== version) throw conflictError();
-    const dups = await this.findDuplicates(ctx, input, id);
-    if (dups.length) throw duplicateError(dups);
     const values = this.prepare(input);
+    // Имя проверяется, только если его меняют: уже принятые однофамильцы правке не мешают.
+    const matches = (await this.findDuplicates(ctx, input, id)).filter(
+      (m) => m.blocking || values.nameNorm !== before.nameNorm,
+    );
+    const sameName = checkMatches(matches, acceptNameMatch);
     try {
       await this.db.transaction(async (tx) => {
         const [row] = await tx
@@ -479,13 +492,16 @@ export class ClientsService {
             objectType: 'client',
             objectId: id,
             oldValues: Object.fromEntries(changed.map((k) => [k, before[k]])),
-            newValues: Object.fromEntries(changed.map((k) => [k, row[k]])),
+            newValues: {
+              ...Object.fromEntries(changed.map((k) => [k, row[k]])),
+              ...(sameName.length ? { sameNameConfirmed: sameName } : {}),
+            },
             ip,
           });
         }
       });
     } catch (err) {
-      if (isUniqueViolation(err)) throw duplicateError(await this.findDuplicates(ctx, input, id));
+      if (isUniqueViolation(err)) throw duplicateError((await this.findDuplicates(ctx, input, id)).filter((m) => m.blocking));
       throw err;
     }
   }

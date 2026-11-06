@@ -195,13 +195,11 @@ export function ClientCardView({
             <b>{c.manager ? c.manager.fullName : t('clients.card.noManager')}</b>
             {c.manager && !c.manager.active ? ` (${t('clients.card.blocked')})` : ''}
           </span>
-          {c.daysInactive !== null && c.daysInactive >= 30 && (
-            <span className="warn-text">
-              <Icon name="clock" />
-              {t('clients.card.inactiveDays', { count: c.daysInactive })}
-            </span>
+          {c.oneTimeAccess ? (
+            <span className="muted">{t('clients.card.oneTime')}</span>
+          ) : (
+            !c.canEdit && !c.canManage && c.status === 'active' && <span className="muted">{t('clients.card.viewOnly')}</span>
           )}
-          {!c.canEdit && !c.canManage && c.status === 'active' && <span className="muted">{t('clients.card.viewOnly')}</span>}
         </div>
         <div className="row-btns">
           <a className="btn call" href={`tel:+${c.phone}`}>

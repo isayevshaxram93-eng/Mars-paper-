@@ -4,7 +4,6 @@ import {
   CALL_RESULTS,
   CONTACT_ROLES,
   GRANT_SCOPES,
-  INACTIVE_DAYS,
   isValidInn,
   isValidPhone,
 } from '@mars/shared';
@@ -40,8 +39,8 @@ const ClientBody = z.object({
   inn: optText(20).refine((v) => v === null || isValidInn(v), 'inn'),
   address: optText(300),
 });
-const CreateBody = ClientBody.extend({ managerId: uuid.nullish() });
-const UpdateBody = ClientBody.extend({ version: z.number().int().positive() });
+const CreateBody = ClientBody.extend({ managerId: uuid.nullish(), acceptNameMatch: z.boolean().default(false) });
+const UpdateBody = ClientBody.extend({ version: z.number().int().positive(), acceptNameMatch: z.boolean().default(false) });
 const DupBody = z.object({
   name: z.string().max(200).optional(),
   phone: z.string().max(40).optional(),
@@ -51,10 +50,6 @@ const DupBody = z.object({
 const ListQuery = z.object({
   q: z.string().max(100).optional(),
   view: z.enum(['all', 'pending', 'mine_requests']).default('all'),
-  inactive: z.coerce
-    .number()
-    .refine((v) => (INACTIVE_DAYS as readonly number[]).includes(v))
-    .optional(),
   managerId: uuid.optional(),
   limit: z.coerce.number().int().min(1).max(300).default(300),
 });
@@ -139,8 +134,8 @@ export class ClientsController {
 
   @Post()
   create(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
-    const { managerId, ...input } = parseBody(CreateBody, body);
-    return this.clients.create(ctx, input, managerId ?? null, ip);
+    const { managerId, acceptNameMatch, ...input } = parseBody(CreateBody, body);
+    return this.clients.create(ctx, input, managerId ?? null, acceptNameMatch, ip);
   }
 
   @Get(':id')
@@ -151,8 +146,8 @@ export class ClientsController {
   @Patch(':id')
   @HttpCode(204)
   async update(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
-    const { version, ...input } = parseBody(UpdateBody, body);
-    await this.clients.update(ctx, id, input, version, ip);
+    const { version, acceptNameMatch, ...input } = parseBody(UpdateBody, body);
+    await this.clients.update(ctx, id, input, version, acceptNameMatch, ip);
   }
 
   @Post(':id/confirm')

@@ -138,25 +138,27 @@ async function testClients(): Promise<void> {
       console.log('Тестовые клиенты уже есть.');
       return;
     }
+    // Два вымышленных однофамильца с разными телефонами — проверка решения К3-3.
     const names = [
-      ['Тест Принт Сервис', mgr, 5],
-      ['Пример Медиа', mgr, 41],
-      ['Демо Полиграф', mgr, 75],
-      ['Образец Упаковка', mgr, 120],
-      ['Namuna Bosmaxona', mgr, 12],
-      ['Тест Офис Снаб', chief, 3],
-      ['Demo Qogʻoz Savdo', chief, 64],
-      ['Пример Типография', chief, 95],
+      ['Тест Принт Сервис', mgr],
+      ['Пример Медиа', mgr],
+      ['Демо Полиграф', mgr],
+      ['Образец Упаковка', mgr],
+      ['Namuna Bosmaxona', mgr],
+      ['Тестов Тест Тестович', mgr],
+      ['Тест Офис Снаб', chief],
+      ['Demo Qogʻoz Savdo', chief],
+      ['Пример Типография', chief],
+      ['Тестов Тест Тестович', chief],
     ] as const;
     let i = 0;
-    for (const [name, manager, days] of names) {
+    for (const [name, manager] of names) {
       i++;
       const phone = `99899000${String(1000 + i).slice(-4)}`;
       const { rows } = await pool.query<{ id: string }>(
-        `insert into clients (name, name_norm, phone, inn, address, status, responsible_manager_id, requested_by, decided_by,
-                              decided_at, active_since)
-         values ($1, $2, $3, $4, $5, 'active', $6, $7, $7, now(), now() - make_interval(days => $8)) returning id`,
-        [name, normalizeName(name), phone, `90000000${i}`, 'Ташкент, тестовый адрес', manager, chief, days],
+        `insert into clients (name, name_norm, phone, inn, address, status, responsible_manager_id, requested_by, decided_by, decided_at)
+         values ($1, $2, $3, $4, $5, 'active', $6, $7, $7, now()) returning id`,
+        [name, normalizeName(name), phone, `9000000${String(10 + i)}`, 'Ташкент, тестовый адрес', manager, chief],
       );
       await pool.query(`insert into client_assignments (client_id, to_manager_id, by_id) values ($1, $2, $3)`, [rows[0]!.id, manager, chief]);
       if (i <= 3) {

@@ -12,7 +12,7 @@ import {
   type TestApp,
 } from './helpers';
 
-describe('клиенты: контакты, филиалы, водители, давно не покупали, одновременная работа', () => {
+describe('клиенты: контакты, филиалы, водители, разговоры, одновременная работа', () => {
   let t: TestApp;
   let gm: Agent;
   let mgr: CreatedUser;
@@ -68,40 +68,44 @@ describe('клиенты: контакты, филиалы, водители, д
     expect(rows.map((r) => r.action)).toEqual(['client.driver_added', 'client.driver_removed']);
   });
 
-  it('список «без покупок 30, 60 и 90 дней» и запись результата разговора (№86, П-18)', async () => {
-    const fresh = await addClient(gm, mgr.id);
-    const d45 = await addClient(gm, mgr.id);
-    const d100 = await addClient(gm, mgr.id);
-    const bought = await addClient(gm, mgr.id);
-    await t.pool.query(`update clients set active_since = now() - interval '45 days' where id = $1`, [d45]);
-    await t.pool.query(`update clients set active_since = now() - interval '100 days' where id = $1`, [d100]);
-    await t.pool.query(
-      `update clients set active_since = now() - interval '200 days', last_purchase_at = now() - interval '5 days' where id = $1`,
-      [bought],
-    );
-    const ids = async (n: number) => ((await m.get(`/api/clients?inactive=${n}`).expect(200)).body.rows as Array<{ id: string; daysInactive: number }>);
-    const d30 = await ids(30);
-    expect(d30.map((r) => r.id)).toEqual(expect.arrayContaining([d45, d100]));
-    expect(d30.map((r) => r.id)).not.toContain(fresh);
-    expect(d30.map((r) => r.id)).not.toContain(bought);
-    expect(d30[0]!.daysInactive).toBeGreaterThanOrEqual(d30[d30.length - 1]!.daysInactive);
-    expect((await ids(60)).map((r) => r.id)).toEqual(expect.arrayContaining([d100]));
-    expect((await ids(60)).map((r) => r.id)).not.toContain(d45);
-    expect((await ids(90)).map((r) => r.id)).toContain(d100);
-    await m.get('/api/clients?inactive=45').expect(400);
+  it('неактивные клиенты не определяются (К3-5): нет фильтра, счётчика дней и показателя', async () => {
+    const id = await addClient(gm, mgr.id);
+    await t.pool.query(`update clients set created_at = now() - interval '200 days' where id = $1`, [id]);
+    // Старого фильтра больше нет: параметр не меняет список
+    const all = await m.get('/api/clients').expect(200);
+    const old = await m.get('/api/clients?inactive=30').expect(200);
+    expect(old.body.rows.map((r: { id: string }) => r.id)).toEqual(all.body.rows.map((r: { id: string }) => r.id));
+    const row = all.body.rows.find((r: { id: string }) => r.id === id);
+    expect(row).not.toHaveProperty('daysInactive');
+    expect(row).not.toHaveProperty('lastCall');
+    expect((await m.get(`/api/clients/${id}`)).body).not.toHaveProperty('daysInactive');
+    expect((await m.get('/api/clients/summary')).body).not.toHaveProperty('inactive30');
+    const { rows } = await t.pool.query(`select 1 from information_schema.columns where table_name = 'clients' and column_name = 'active_since'`);
+    expect(rows).toHaveLength(0);
+  });
 
-    // Свой вариант причины требует пояснения
-    await m.post(`/api/clients/${d45}/calls`).send({ result: 'other' }).expect(400);
-    await m.post(`/api/clients/${d45}/calls`).send({ result: 'no_need', nextContactDate: '2020-01-01' }).expect(400);
+  it('история разговоров ведётся с любым клиентом (К3-4, П-18)', async () => {
+    const id = await addClient(gm, mgr.id);
+    // Свой вариант результата требует пояснения
+    await m.post(`/api/clients/${id}/calls`).send({ result: 'other' }).expect(400);
+    await m.post(`/api/clients/${id}/calls`).send({ result: 'no_need', nextContactDate: '2020-01-01' }).expect(400);
     const next = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
-    await m.post(`/api/clients/${d45}/calls`).send({ result: 'plans_order', comment: 'Закажет в конце месяца', nextContactDate: next }).expect(204);
-    await m.post(`/api/clients/${d100}/calls`).send({ result: 'competitor' }).expect(204);
-    const row = (await ids(30)).find((r) => r.id === d45) as unknown as { lastCall: { result: string; nextContactDate: string } };
-    expect(row.lastCall).toMatchObject({ result: 'plans_order', nextContactDate: next });
-    const card = (await m.get(`/api/clients/${d45}`)).body;
-    expect(card.calls[0]).toMatchObject({ result: 'plans_order', comment: 'Закажет в конце месяца' });
+    await m.post(`/api/clients/${id}/calls`).send({ result: 'plans_order', comment: 'Закажет в конце месяца', nextContactDate: next }).expect(204);
+    const card = (await m.get(`/api/clients/${id}`)).body;
+    expect(card.calls[0]).toMatchObject({ result: 'plans_order', comment: 'Закажет в конце месяца', nextContactDate: next });
     // Записанный разговор не исправляется задним числом
-    await expect(t.pool.query('delete from client_calls where client_id = $1', [d45])).rejects.toThrow(/нельзя/);
+    await expect(t.pool.query('delete from client_calls where client_id = $1', [id])).rejects.toThrow(/нельзя/);
+  });
+
+  it('два менеджера одновременно регистрируют однофамильцев с разными телефонами — оба сохраняются (К3-3)', async () => {
+    const other = await createUser(t.pool, 'manager');
+    const o = await loginAs(t.app, other.login, PASSWORD);
+    const name = `Однофамилец ${Date.now()}`;
+    const [x, y] = await Promise.all([
+      m.post('/api/clients').send(fakeClient({ name, acceptNameMatch: true })),
+      o.post('/api/clients').send(fakeClient({ name, acceptNameMatch: true })),
+    ]);
+    expect([x.status, y.status]).toEqual([201, 201]);
   });
 
   it('два менеджера одновременно вводят одного клиента — сохраняется только один (№88)', async () => {

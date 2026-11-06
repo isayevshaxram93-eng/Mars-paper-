@@ -67,7 +67,7 @@ function SystemStatus() {
 
 /**
  * «Требует внимания» (ТЗ 1.1, экран 2): заявки и запросы ждут руководителя,
- * менеджер видит свои заявки и клиентов, которые давно не покупали (№86).
+ * менеджер видит свои заявки. Неактивные клиенты не определяются (К3-5).
  * Это ссылки на списки, а не задачи и не календарь звонков (№87, У-4).
  */
 function Attention({ me, go }: { me: Me; go: (s: Screen, q?: string) => void }) {
@@ -81,7 +81,6 @@ function Attention({ me, go }: { me: Me; go: (s: Screen, q?: string) => void }) 
         [t('home.toConfirm'), s.pendingToConfirm, 'f=pending'],
         [t('home.accessRequests'), s.accessRequests, ''],
         [t('home.pendingMine'), s.pendingMine, 'f=requests'],
-        [t('home.inactive'), s.inactive30, 'f=30'],
       ] as Array<[string, number, string]>).filter(([, n]) => n > 0)
     : [];
   return (

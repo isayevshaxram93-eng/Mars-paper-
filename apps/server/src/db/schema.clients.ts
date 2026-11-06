@@ -8,7 +8,7 @@ import { users } from './schema';
 // чтобы будущие заказы и накладные сохраняли ссылку на них.
 
 /**
- * Клиент (№28, №88). Дубли запрещены в самой базе: одинаковые название, телефон или ИНН
+ * Клиент (№28, №88, К3-3). Дубли запрещены в самой базе: одинаковые телефон или ИНН
  * у двух действующих клиентов или заявок сохранить нельзя — даже если два менеджера
  * нажмут «Сохранить» в одну и ту же секунду.
  */
@@ -27,9 +27,7 @@ export const clients = pgTable(
     requestedBy: uuid('requested_by').references(() => users.id),
     decidedBy: uuid('decided_by').references(() => users.id),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
-    /** С какого момента клиент в базе — от него считаются «дни без покупок», пока покупок нет. */
-    activeSince: timestamp('active_since', { withTimezone: true }),
-    /** Заполняется модулем «Заказы» (шаг 6) — по нему строится список «без покупок» (№86). */
+    /** Дата последней покупки — для истории заказов и повтора заказа (№85). Заполняет модуль «Заказы». */
     lastPurchaseAt: timestamp('last_purchase_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -37,7 +35,8 @@ export const clients = pgTable(
     version: integer('version').notNull().default(1),
   },
   (t) => [
-    uniqueIndex('clients_name_norm_key').on(t.nameNorm).where(sql`${t.status} <> 'rejected'`),
+    // К3-3: одинаковые названия и ФИО допустимы — совпадение имени только предупреждение.
+    index('clients_name_norm_idx').on(t.nameNorm),
     uniqueIndex('clients_phone_key').on(t.phone).where(sql`${t.status} <> 'rejected'`),
     uniqueIndex('clients_inn_key').on(t.inn).where(sql`${t.status} <> 'rejected' and ${t.inn} is not null`),
     index('clients_manager_idx').on(t.responsibleManagerId),
@@ -202,7 +201,7 @@ export const clientAccessRequests = pgTable(
 );
 
 /**
- * Разговоры с клиентом, который давно не покупал (№86): результат, причина
+ * История разговоров с клиентом (К3-4): результат, комментарий
  * и необязательная дата следующего контакта без напоминаний (П-18, №87). Только добавление.
  */
 export const clientCalls = pgTable(

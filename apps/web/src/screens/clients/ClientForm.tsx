@@ -48,7 +48,53 @@ export function DuplicateNote({ m, fields, onOpen }: { m: DuplicateMatch; fields
   );
 }
 
-/** Одно предупреждение на клиента, даже если совпали и название, и телефон. */
+/**
+ * Совпало только имя (К3-3): возможно, это однофамилец. Сотрудник проверяет
+ * и явно подтверждает «Это другой клиент» — подтверждение попадает в журнал.
+ */
+function NameMatchNote({
+  matches,
+  accepted,
+  onAccept,
+  onOpen,
+}: {
+  matches: DuplicateMatch[];
+  accepted: boolean;
+  onAccept: (v: boolean) => void;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="dup" role="alert">
+      <p>
+        <Icon name="alert" />
+        <span>
+          <b>{t('clients.dup.nameTitle')}.</b> {t('clients.dup.nameLead')}
+        </span>
+      </p>
+      <ul className="dup-list">
+        {matches.map((m) => (
+          <li key={m.clientId}>
+            {m.canOpen ? (
+              <button type="button" className="btn quiet sm" onClick={() => onOpen(m.clientId)}>
+                {m.name}
+              </button>
+            ) : (
+              <span>{m.name}</span>
+            )}
+            {m.managerName && <span className="cl">· {m.managerName}</span>}
+          </li>
+        ))}
+      </ul>
+      <label className="check">
+        <input type="checkbox" checked={accepted} onChange={(e) => onAccept(e.target.checked)} />
+        <span>{t('clients.dup.notSame')}</span>
+      </label>
+    </div>
+  );
+}
+
+/** Одно предупреждение на клиента, даже если совпали и телефон, и ИНН. */
 function groupDups(dups: DuplicateMatch[]) {
   const by = new Map<string, { m: DuplicateMatch; fields: DuplicateMatch['field'][] }>();
   for (const d of dups) {
@@ -86,6 +132,7 @@ export function ClientForm({
   const [address, setAddress] = useState(card?.address ?? '');
   const [managerId, setManagerId] = useState('');
   const [dups, setDups] = useState<DuplicateMatch[]>([]);
+  const [acceptName, setAcceptName] = useState(false);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -109,10 +156,10 @@ export function ClientForm({
     mutationFn: async () => {
       const fields = { name, phone, inn: inn.trim() || null, address: address.trim() || null };
       if (card) {
-        await api.updateClient(card.id, { ...fields, version: card.version });
+        await api.updateClient(card.id, { ...fields, version: card.version, acceptNameMatch: acceptName });
         return { id: card.id };
       }
-      return api.createClient({ ...fields, managerId: manage ? managerId : undefined });
+      return api.createClient({ ...fields, managerId: manage ? managerId : undefined, acceptNameMatch: acceptName });
     },
     onSuccess: async (res) => {
       await qc.invalidateQueries({ queryKey: ['clients'] });
@@ -121,12 +168,15 @@ export function ClientForm({
       onSaved(res.id, 'status' in res ? res.status : undefined);
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.code === 'DUPLICATE') setDups(err.body.duplicates ?? []);
+      if (err instanceof ApiError && (err.code === 'DUPLICATE' || err.code === 'NAME_MATCH')) setDups(err.body.duplicates ?? []);
       if (err instanceof ApiError && err.code === 'CONFLICT' && card) void qc.invalidateQueries({ queryKey: ['client', card.id] });
     },
   });
 
   const err = save.error instanceof ApiError ? save.error : null;
+  const blocking = dups.filter((d) => d.blocking);
+  // При правке совпадение имени важно, только если имя меняют.
+  const nameOnly = dups.filter((d) => !d.blocking && (!card || name.trim() !== card.name));
   const fieldErr = (f: string) =>
     err?.code === 'VALIDATION' && err.body.fields?.[f] ? t('errors.field') : null;
   const submit = (e: FormEvent) => {
@@ -145,7 +195,7 @@ export function ClientForm({
         <Field label={t('clients.form.name')} error={fieldErr('name')}>
           {(id, d) => (
             <div className="inp">
-              <input ref={first} id={id} aria-describedby={d} autoComplete="off" value={name} onChange={(e) => { setName(e.target.value); setDups([]); }} onBlur={() => void check()} />
+              <input ref={first} id={id} aria-describedby={d} autoComplete="off" value={name} onChange={(e) => { setName(e.target.value); setDups([]); setAcceptName(false); }} onBlur={() => void check()} />
             </div>
           )}
         </Field>
@@ -165,9 +215,12 @@ export function ClientForm({
             </div>
           )}
         </Field>
-        {groupDups(dups).map(({ m, fields }) => (
+        {groupDups(blocking).map(({ m, fields }) => (
           <DuplicateNote key={m.clientId} m={m} fields={fields} onOpen={onOpen} />
         ))}
+        {nameOnly.length > 0 && blocking.length === 0 && (
+          <NameMatchNote matches={nameOnly} accepted={acceptName} onAccept={setAcceptName} onOpen={onOpen} />
+        )}
         <Field
           label={
             <>
@@ -212,13 +265,13 @@ export function ClientForm({
             )}
           </Field>
         )}
-        {err && err.code !== 'DUPLICATE' && err.code !== 'VALIDATION' && <ErrorNote error={err} />}
+        {err && err.code !== 'DUPLICATE' && err.code !== 'NAME_MATCH' && err.code !== 'VALIDATION' && <ErrorNote error={err} />}
         {save.error && !(save.error instanceof ApiError) && <ErrorNote error={save.error} />}
         <div className="row-btns">
           <button
             type="submit"
             className="btn primary"
-            disabled={save.isPending || dups.length > 0 || name.trim().length < 2 || phone.replace(/\D/g, '').length < 9 || (manage && !card && !managerId)}
+            disabled={save.isPending || blocking.length > 0 || (nameOnly.length > 0 && !acceptName) || name.trim().length < 2 || phone.replace(/\D/g, '').length < 9 || (manage && !card && !managerId)}
           >
             {card ? t('clients.form.save') : manage ? t('clients.form.create') : t('clients.form.sendRequest')}
           </button>

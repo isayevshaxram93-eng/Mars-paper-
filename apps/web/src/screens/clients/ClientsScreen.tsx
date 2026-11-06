@@ -1,4 +1,4 @@
-import { INACTIVE_DAYS, formatPhone, hasPermission, type ClientRow, type InactiveDays, type ManagerRef, type Me } from '@mars/shared';
+import { formatPhone, hasPermission, type ClientRow, type ManagerRef, type Me } from '@mars/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,14 +11,12 @@ import { ClientCardView } from './ClientCard';
 import { ClientForm } from './ClientForm';
 
 export type ClientsPanel = { kind: 'none' } | { kind: 'view'; id: string } | { kind: 'create' };
-type Filter = 'all' | 'pending' | 'requests' | InactiveDays;
+type Filter = 'all' | 'pending' | 'requests';
 
 /** Фильтр из адреса: #/clients?f=pending — ссылки с «Моих дел». */
 function filterFromHash(): Filter {
   const f = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('f');
-  if (f === 'pending' || f === 'requests') return f;
-  const n = Number(f);
-  return (INACTIVE_DAYS as readonly number[]).includes(n) ? (n as InactiveDays) : 'all';
+  return f === 'pending' || f === 'requests' ? f : 'all';
 }
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -33,7 +31,6 @@ function useDebounced<T>(value: T, ms: number): T {
 function Row({
   r,
   manage,
-  inactiveMode,
   selected,
   checked,
   onOpen,
@@ -41,7 +38,6 @@ function Row({
 }: {
   r: ClientRow;
   manage: boolean;
-  inactiveMode: boolean;
   selected: boolean;
   checked: boolean;
   onOpen: () => void;
@@ -80,11 +76,6 @@ function Row({
             <i aria-hidden="true" />
             {t(`clients.status.${r.status}`)}
           </span>
-        ) : inactiveMode ? (
-          <>
-            <span className="warn-text">{t('clients.days', { count: r.daysInactive ?? 0 })}</span>
-            {r.lastCall && <span className="cl sub">{t(`clients.calls.results.${r.lastCall.result}`)}</span>}
-          </>
         ) : r.lastPurchaseAt ? (
           <span className="cl">{formatDateTime(r.lastPurchaseAt, i18n.language)}</span>
         ) : (
@@ -150,7 +141,6 @@ export function ClientsScreen({ me, panel, setPanel }: { me: Me; panel: ClientsP
   const params = {
     q: q.trim() || undefined,
     view: filter === 'pending' ? 'pending' : filter === 'requests' ? 'mine_requests' : 'all',
-    inactive: typeof filter === 'number' ? filter : undefined,
     managerId: manage && managerId ? managerId : undefined,
   };
   const list = useQuery({
@@ -172,18 +162,16 @@ export function ClientsScreen({ me, panel, setPanel }: { me: Me; panel: ClientsP
 
   const rows = list.data?.rows ?? [];
   const selectedId = panel.kind === 'view' ? panel.id : null;
-  const inactiveMode = typeof filter === 'number';
   const open = (id: string) => setPanel({ kind: 'view', id });
 
   const chips: Array<[Filter, string, number?]> = [
     ['all', manage ? t('clients.filters.all') : t('clients.filters.mine')],
-    ...INACTIVE_DAYS.map((d) => [d, t('clients.filters.inactive', { days: d })] as [Filter, string]),
     manage
       ? (['pending', t('clients.filters.pending'), summary.data?.pendingToConfirm] as [Filter, string, number?])
       : (['requests', t('clients.filters.requests'), summary.data?.pendingMine] as [Filter, string, number?]),
   ];
 
-  const emptyText = q ? t('clients.emptySearch') : inactiveMode ? t('clients.emptyInactive') : t('clients.empty');
+  const emptyText = q ? t('clients.emptySearch') : t('clients.empty');
 
   return (
     <div className={`cols side clients${panel.kind !== 'none' ? ' has-card' : ''}`}>
@@ -256,7 +244,7 @@ export function ClientsScreen({ me, panel, setPanel }: { me: Me; panel: ClientsP
                 )}
                 <th>{t('clients.cols.client')}</th>
                 {manage && <th className="cl-m">{t('clients.cols.manager')}</th>}
-                <th className="cl-r">{inactiveMode ? t('clients.cols.inactive') : t('clients.cols.purchase')}</th>
+                <th className="cl-r">{t('clients.cols.purchase')}</th>
               </tr>
             </thead>
             <tbody>
@@ -265,7 +253,6 @@ export function ClientsScreen({ me, panel, setPanel }: { me: Me; panel: ClientsP
                   key={r.id}
                   r={r}
                   manage={manage}
-                  inactiveMode={inactiveMode}
                   selected={r.id === selectedId}
                   checked={checked.has(r.id)}
                   onOpen={() => open(r.id)}
