@@ -1,0 +1,456 @@
+/* Склад: вкладки, строка рулонов (DESIGN.md, Roll Strip), поступление, экран резчика. */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Вкладки: выбранная — ink, 600, подчёркивание 2 px action. */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+  padding: 0 20px;
+}
+.tabs button {
+  border: 0;
+  background: none;
+  padding: 14px 4px 12px;
+  margin-right: 16px;
+  cursor: pointer;
+  color: var(--ink-2);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 500;
+}
+.tabs button[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--action);
+  font-weight: 600;
+}
+.tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* ---------- Строка рулонов ---------- */
+.rolls {
+  display: flex;
+  gap: 3px;
+  height: 30px;
+  min-width: 180px;
+}
+.rolls .seg {
+  min-width: 8px;
+  flex-basis: 0;
+  padding: 0 2px;
+  border-radius: var(--r-hair);
+  background: var(--roll-free);
+  border: 1px solid var(--rule-strong);
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow: hidden;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background 0.18s,
+    border-color 0.18s;
+}
+.rolls .seg:hover {
+  border-color: var(--action);
+}
+.rolls .seg.res {
+  background: var(--tint-strong);
+  border-color: var(--roll-reserve-edge);
+  color: var(--brand);
+}
+.rolls .seg.cut {
+  background: repeating-linear-gradient(-45deg, var(--roll-free) 0 5px, var(--roll-hatch) 5px 7px);
+}
+.rolls .seg span {
+  white-space: nowrap;
+}
+@container (max-width: 34px) {
+  .rolls .seg span {
+    visibility: hidden;
+  }
+}
+.rolls .seg:focus-visible {
+  outline-offset: 1px;
+}
+.rcap {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.rcap b {
+  color: var(--ink);
+}
+.kg-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px;
+}
+.kg-link:hover {
+  color: var(--action);
+  text-decoration-color: currentColor;
+}
+.kg-link.strong {
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  align-self: flex-start;
+}
+.legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend i {
+  width: 16px;
+  height: 12px;
+  border-radius: var(--r-hair);
+  background: var(--roll-free);
+  border: 1px solid var(--rule-strong);
+}
+.legend i.res {
+  background: var(--tint-strong);
+  border-color: var(--roll-reserve-edge);
+}
+.legend i.cut {
+  background: repeating-linear-gradient(-45deg, var(--roll-free) 0 4px, var(--roll-hatch) 4px 6px);
+}
+table.stock-table th.strip-col,
+table.stock-table td.strip-col {
+  width: 46%;
+}
+table.stock-table td {
+  vertical-align: top;
+}
+table.stock-table tr.grp th {
+  padding-top: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.grp-sum {
+  margin-left: 12px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.idn {
+  font-weight: 600;
+}
+.mv-num {
+  white-space: nowrap;
+  text-align: right;
+  font-weight: 500;
+}
+.mv-num .neg {
+  color: var(--ink);
+}
+
+/* ---------- Поступление ---------- */
+.list-h {
+  margin: 0;
+  padding: 16px 20px 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.group-box {
+  margin: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  display: grid;
+  gap: 14px;
+}
+.group-box legend {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+table.units-edit th {
+  background: none;
+  padding: 0 8px 6px 0;
+  border: 0;
+  font-size: 13px;
+}
+table.units-edit td {
+  padding: 4px 8px 4px 0;
+  border: 0;
+}
+table.units-edit th:first-child,
+table.units-edit td:first-child {
+  padding-left: 0;
+  width: 46%;
+}
+table.units-edit td:last-child {
+  width: 44px;
+  padding-right: 0;
+}
+.total-line {
+  margin: 0;
+  font-weight: 500;
+}
+.check-lead {
+  border-bottom: 1px solid var(--rule);
+}
+.accept {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.accept .inp {
+  width: 130px;
+}
+.accept .check {
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* ---------- Экран резчика (DESIGN.md: подложка 64 px над бордовой шапкой, логотип 148 px) ---------- */
+.cutter {
+  max-width: 480px;
+  margin: 0 auto;
+  min-height: 100vh;
+  background: var(--ground);
+}
+.cut-top {
+  background: var(--brand);
+  color: #fff;
+  padding: 16px 20px 20px;
+}
+.cut-top .mark {
+  height: 64px;
+  margin: -16px -20px 16px;
+  padding: 0 20px;
+  justify-content: space-between;
+}
+.cut-top .mark .logo {
+  width: 148px;
+  display: block;
+}
+.cut-top .hn {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.cut-top .hi {
+  font-size: 15px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.78);
+}
+.cut-lang {
+  display: inline-flex !important;
+}
+.cutbody {
+  padding: 20px 16px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cut-step {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cutbody .muted {
+  margin: 0;
+}
+.roll-card {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  padding: 18px;
+}
+.roll-card .lbl {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.roll-card .no {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin: 2px 0 4px;
+}
+.roll-card .wt {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+.roll-card .wt b {
+  font-size: 18px;
+}
+.big-in label {
+  font-size: 15px;
+  color: var(--ink);
+}
+.big-in input {
+  height: 64px !important;
+  font-size: 32px !important;
+  font-weight: 600;
+  padding-right: 56px;
+  text-align: right;
+}
+.big-in .u {
+  font-size: 18px;
+}
+.big-in .err,
+.big-in .muted {
+  margin: 0;
+}
+.btn.xl {
+  height: 56px !important;
+  font-size: 18px;
+  width: 100%;
+  justify-content: center;
+}
+.btn.xl svg.i {
+  width: 22px;
+  height: 22px;
+}
+.pick-list {
+  padding: 0;
+  overflow: hidden;
+}
+.roll-pick {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+.roll-pick input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--action);
+  margin: 0;
+}
+.roll-pick:has(input:checked) {
+  background: var(--tint);
+}
+.rp-no {
+  flex: 1;
+}
+.roll-pick b {
+  font-size: 18px;
+}
+.pick-note {
+  padding: 12px 18px;
+}
+.profile-link {
+  align-self: center;
+}
+
+@media (max-width: 760px) {
+  .tabs {
+    padding: 0 16px;
+    overflow-x: auto;
+  }
+  .list-h {
+    padding: 14px 16px 6px;
+  }
+  table.stock-table tr {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+  }
+  table.stock-table td.strip-col {
+    width: auto;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 8px;
+  }
+  table.stock-table tr.grp th {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .rolls {
+    min-width: 0;
+  }
+  .accept {
+    width: 100%;
+  }
+  .accept .inp {
+    flex: 1;
+    width: auto;
+  }
+  .group-box {
+    padding: 12px;
+  }
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+table.stock-table td:first-child {
+  min-width: 130px;
+}
+table.stock-table .idn {
+  white-space: nowrap;
+}
+.rcap b {
+  white-space: nowrap;
+}
+
+/* Поле группы не шире панели; таблица весов — фиксированные колонки. */
+.group-box {
+  min-width: 0;
+}
+.group-box .form-1col .inp {
+  max-width: none;
+}
+table.units-edit {
+  width: 100%;
+  table-layout: fixed;
+}
+table.units-edit th:first-child,
+table.units-edit td:first-child {
+  width: 42%;
+}
+table.units-edit th:last-child,
+table.units-edit td:last-child {
+  width: 44px;
+}
+td.wrap-cell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+table.units-edit th {
+  white-space: normal;
+}
+.ext-label {
+  align-self: center;
+  margin-left: 8px;
+}

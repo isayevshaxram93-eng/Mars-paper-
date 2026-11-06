@@ -1,0 +1,201 @@
+import { parseKg, type Me } from '@mars/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { api } from '../../api';
+import { formatDateTime } from '../../i18n';
+import { Icon } from '../../icons';
+import { ErrorNote, LangSwitch } from '../../ui';
+import { fmtKg } from './StockTab';
+
+/** Ввод остатка (У-2, №116): вес рулона = остаток, тот же номер; 0 — рулон закрыт. */
+function RemainderForm({ roll }: { roll: { id: string; number: string; label: string; format: string; weightKg: string; takenAt: string } }) {
+  const { t, i18n } = useTranslation();
+  const qc = useQueryClient();
+  const [rem, setRem] = useState('');
+  const r = parseKg(rem);
+  const issued = parseKg(roll.weightKg)!;
+  const bad = rem.trim() !== '' && (r === null || r > issued);
+  const used = r !== null && !bad ? (issued - r) / 10 : null;
+  const save = useMutation({
+    mutationFn: () => api.returnRemainder(roll.id, rem.trim()),
+    onSuccess: async () => {
+      setRem('');
+      await qc.invalidateQueries({ queryKey: ['cutter'] });
+    },
+  });
+  return (
+    <form
+      className="cut-step"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (used !== null) save.mutate();
+      }}
+      noValidate
+    >
+      <div className="roll-card">
+        <div className="lbl">{t('cutter.inWork')}</div>
+        <div className="no">{roll.number}</div>
+        <div className="spec">
+          {roll.label} · {roll.format}
+        </div>
+        <div className="wt">
+          <span className="muted">{t('cutter.taken', { date: formatDateTime(roll.takenAt, i18n.language) })}</span>
+          <span>
+            <b>{fmtKg(roll.weightKg)}</b> {t('stock.kg')}
+          </span>
+        </div>
+      </div>
+      <div className="fld big-in">
+        <label htmlFor={`rem-${roll.id}`}>{t('cutter.remainder')}</label>
+        <div className="inp">
+          <input
+            id={`rem-${roll.id}`}
+            inputMode="decimal"
+            autoComplete="off"
+            aria-describedby={`rem-h-${roll.id}`}
+            aria-invalid={bad || undefined}
+            value={rem}
+            onChange={(e) => setRem(e.target.value)}
+          />
+          <span className="u">{t('stock.kg')}</span>
+        </div>
+        {bad ? (
+          <p className="err" id={`rem-h-${roll.id}`}>
+            <Icon name="alert" />
+            {t('cutter.tooMuch', { kg: fmtKg(roll.weightKg) })}
+          </p>
+        ) : used !== null ? (
+          <p className="muted small" id={`rem-h-${roll.id}`}>
+            {t('cutter.used', { kg: fmtKg(used.toFixed(1)) })}
+            {r === 0 ? ` · ${t('cutter.willClose')}` : ''}
+          </p>
+        ) : (
+          <p className="muted small" id={`rem-h-${roll.id}`}>
+            {t('cutter.remainderHint')}
+          </p>
+        )}
+      </div>
+      <ErrorNote error={save.error} />
+      <button type="submit" className="btn primary xl" disabled={used === null || save.isPending}>
+        {t('cutter.saveRemainder')}
+      </button>
+    </form>
+  );
+}
+
+/** Выбор свободного рулона: показаны только свободные, занятые выбрать нельзя (раздел 4.1). */
+function TakeRoll({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['cutter'], queryFn: ({ signal }) => api.cutter(signal) });
+  const [group, setGroup] = useState('');
+  const [pick, setPick] = useState('');
+  const groups = q.data?.groups ?? [];
+  const g = groups.find((x) => `${x.productId}:${x.formatId}` === group) ?? groups[0];
+  const take = useMutation({
+    mutationFn: () => api.takeRoll(pick),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['cutter'] });
+      onDone();
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: ['cutter'] }),
+  });
+  const picked = g?.units.find((u) => u.id === pick);
+  if (q.isSuccess && groups.length === 0) {
+    return (
+      <div className="cut-step">
+        <p className="muted">{t('cutter.noFree')}</p>
+        <button type="button" className="btn quiet xl" onClick={onDone}>
+          {t('common.back')}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="cut-step">
+      <div className="fld">
+        <label htmlFor="cut-group">{t('cutter.which')}</label>
+        <div className="inp">
+          <select id="cut-group" value={g ? `${g.productId}:${g.formatId}` : ''} onChange={(e) => { setGroup(e.target.value); setPick(''); }}>
+            {groups.map((x) => (
+              <option key={`${x.productId}:${x.formatId}`} value={`${x.productId}:${x.formatId}`}>
+                {x.label} · {x.format}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {g && (
+        <fieldset className="roll-card pick-list">
+          <legend className="sr-only">{t('cutter.which')}</legend>
+          {g.units.map((u) => (
+            <label key={u.id} className="roll-pick">
+              <input type="radio" name="roll" checked={pick === u.id} onChange={() => setPick(u.id)} />
+              <span className="rp-no">
+                <b>{u.number}</b>
+                {u.partial && <span className="muted small"> {t('stock.partial')}</span>}
+              </span>
+              <b>{fmtKg(u.weightKg)}</b>
+              <span className="muted">{t('stock.kg')}</span>
+            </label>
+          ))}
+          <p className="muted small pick-note">{t('cutter.onlyFree')}</p>
+        </fieldset>
+      )}
+      <ErrorNote error={take.error} />
+      <button type="button" className="btn primary xl" disabled={!picked || take.isPending} onClick={() => take.mutate()}>
+        {picked ? t('cutter.takeN', { number: picked.number }) : t('cutter.take')}
+      </button>
+      <button type="button" className="btn quiet xl" onClick={onDone}>
+        {t('common.back')}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Экран резчика (ТЗ 1.1, раздел 6, экран 7; У-2): телефон, две кнопки —
+ * «Взять рулон» и «Ввести остаток». Шапка — логотип на светлой подложке над бордовой полосой (DESIGN.md).
+ */
+export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void }) {
+  const { t } = useTranslation();
+  const q = useQuery({ queryKey: ['cutter'], queryFn: ({ signal }) => api.cutter(signal), refetchInterval: 30_000 });
+  const [taking, setTaking] = useState(false);
+  const mine = q.data?.mine ?? [];
+  return (
+    <div className="cutter">
+      <div className="cut-top">
+        <div className="mark">
+          <img className="logo" src="/mars-paper-logo.svg" alt="Mars Paper" width={148} height={41} />
+          <LangSwitch className="lang-m cut-lang" me={me} />
+        </div>
+        <div className="hn">
+          {me.fullName} <span className="hi">· {t('roles.cutter').toLowerCase()}</span>
+        </div>
+      </div>
+      <div className="cutbody">
+        {q.isPending && <p className="muted">{t('common.loading')}</p>}
+        <ErrorNote error={q.error} />
+        {taking ? (
+          <TakeRoll onDone={() => setTaking(false)} />
+        ) : (
+          <>
+            {mine.map((r) => (
+              <RemainderForm key={r.id} roll={r} />
+            ))}
+            {q.isSuccess && mine.length === 0 && <p className="muted">{t('cutter.nothing')}</p>}
+            <button type="button" className={`btn xl${mine.length ? '' : ' primary'}`} onClick={() => setTaking(true)}>
+              <Icon name="roll" />
+              {mine.length ? t('cutter.takeMore') : t('cutter.take')}
+            </button>
+          </>
+        )}
+        <button type="button" className="btn quiet profile-link" onClick={onProfile}>
+          <Icon name="user" />
+          {t('nav.profile')}
+        </button>
+      </div>
+    </div>
+  );
+}

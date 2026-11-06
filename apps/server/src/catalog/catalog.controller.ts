@@ -180,9 +180,9 @@ export class CatalogController {
   @Post('mass-change/preview')
   @RequirePermission('prices.manage')
   @HttpCode(200)
-  preview(@Body() body: unknown) {
+  preview(@CurrentAuth() ctx: AuthContext, @Body() body: unknown) {
     const b = parseBody(MassBody, body);
-    return this.catalog.massPreview(b, b.mode === 'percent' ? { mode: 'percent', value: String(b.value) } : { mode: 'price', value: Number(b.value) });
+    return this.catalog.massPreview(b, b.mode === "percent" ? { mode: "percent", value: String(b.value) } : { mode: "price", value: Number(b.value) }, ctx.user.locale);
   }
 
   @Post('mass-change/apply')

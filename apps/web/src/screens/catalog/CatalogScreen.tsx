@@ -19,8 +19,10 @@ import { formatDateTime } from '../../i18n';
 import { Icon } from '../../icons';
 import { ErrorNote, Field } from '../../ui';
 import { MassChange } from './MassChange';
+import { StockTab, Legend } from '../stock/StockTab';
+import { UnitCard } from '../stock/UnitCard';
 
-export type CatalogPanel = { kind: 'none' } | { kind: 'view'; id: string } | { kind: 'create' } | { kind: 'mass' };
+export type CatalogPanel = { kind: 'none' } | { kind: 'view'; id: string } | { kind: 'create' } | { kind: 'mass' } | { kind: 'unit'; id: string };
 
 /** 15000 → «15 000». */
 export function fmtSum(n: number): string {
@@ -577,6 +579,8 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
   const [category, setCategory] = useState<Category>('roll_paper');
   const [search, setSearch] = useState('');
   const [inactive, setInactive] = useState(false);
+  // Экран 5 «Наличие»: остатки и прайс в одном разделе (ТЗ 1.1, раздел 6).
+  const [view, setView] = useState<'stock' | 'prices'>('stock');
   const list = useQuery({
     queryKey: ['catalog', category, inactive],
     queryFn: ({ signal }) => api.catalog(category, inactive, signal),
@@ -635,6 +639,13 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
   return (
     <div className={`cols side clients catalog${panel.kind !== 'none' ? ' has-card' : ''}`}>
       <section className="panel list-panel" aria-label={t('nav.catalog')}>
+        <div className="tabs" role="tablist">
+          {(['stock', 'prices'] as const).map((v) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}>
+              {t(`stock.views.${v}`)}
+            </button>
+          ))}
+        </div>
         <div className="filters cat-tabs" role="group">
           {CATEGORIES.map((c) => (
             <button key={c} type="button" className="chip" aria-pressed={category === c} onClick={() => setCategory(c)}>
@@ -647,6 +658,9 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
             <Icon name="search" />
             <input type="search" placeholder={t('catalog.search')} aria-label={t('catalog.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
+          {view === 'stock' ? (
+            <Legend />
+          ) : (
           <div className="row-btns no-print">
             {manage && (
               <button type="button" className="btn" onClick={() => setPanel({ kind: 'mass' })}>
@@ -662,18 +676,20 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
               {t('catalog.print')}
             </button>
           </div>
+          )}
         </div>
-        {manage && (
+        {view === 'stock' && <StockTab category={category} search={search} onUnit={(id) => setPanel({ kind: 'unit', id })} />}
+        {view === 'prices' && manage && (
           <label className="check pad-x no-print">
             <input type="checkbox" checked={inactive} onChange={(e) => setInactive(e.target.checked)} />
             <span>{t('catalog.showInactive')}</span>
           </label>
         )}
-        <p className="pb muted small rules">{sheets ? t('catalog.rulesSheets') : t('catalog.rules')}</p>
-        {list.isPending && <p className="pb muted">{t('common.loading')}</p>}
-        <ErrorNote error={list.error} />
-        {list.isSuccess && rows.length === 0 && <p className="pb muted">{search ? t('catalog.emptySearch') : t('catalog.empty')}</p>}
-        {rows.length > 0 && (
+        {view === 'prices' && <p className="pb muted small rules">{sheets ? t('catalog.rulesSheets') : t('catalog.rules')}</p>}
+        {view === 'prices' && list.isPending && <p className="pb muted">{t('common.loading')}</p>}
+        {view === 'prices' && <ErrorNote error={list.error} />}
+        {view === 'prices' && list.isSuccess && rows.length === 0 && <p className="pb muted">{search ? t('catalog.emptySearch') : t('catalog.empty')}</p>}
+        {view === 'prices' && rows.length > 0 && (
           <table className="rt price-table" aria-busy={list.isFetching}>
             <thead>
               <tr>
@@ -702,6 +718,7 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
 
       <div className="side-col no-print">
         {panel.kind === 'create' && <ProductForm category={category} onDone={() => setPanel({ kind: 'none' })} onOpen={(id, cat) => { setCategory(cat); setPanel({ kind: 'view', id }); }} />}
+        {panel.kind === 'unit' && <UnitCard key={panel.id} id={panel.id} onBack={() => setPanel({ kind: 'none' })} />}
         {panel.kind === 'mass' && <MassChange category={category} products={list.data ?? []} onDone={() => setPanel({ kind: 'none' })} />}
         {panel.kind === 'view' && selected && <ProductCard key={selected.id} product={selected} me={me} onBack={() => setPanel({ kind: 'none' })} />}
         {panel.kind === 'view' && !selected && list.isSuccess && (
@@ -711,7 +728,7 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
         )}
         {panel.kind === 'none' && (
           <section className="panel empty-side">
-            <p className="pb muted">{t('catalog.pickHint')}</p>
+            <p className="pb muted">{view === 'stock' ? t('stock.pickHint') : t('catalog.pickHint')}</p>
           </section>
         )}
       </div>

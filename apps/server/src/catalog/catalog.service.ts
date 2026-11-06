@@ -458,7 +458,8 @@ export class CatalogService {
   // ---------- Массовое изменение (№147) ----------
 
   /** Позиции с ценой, попавшие под выбор, и их новые цены. Ничего не меняет. */
-  async massPreview(filter: MassFilter, change: MassMode): Promise<MassChangeRow[]> {
+  async massPreview(filter: MassFilter, change: MassMode, locale: "ru" | "uz-Latn" = "ru"): Promise<MassChangeRow[]> {
+    const u = locale === "ru" ? { gsm: "г/м²", cm: "см", sh: "л." } : { gsm: "g/m²", cm: "sm", sh: "var." };
     const { rows } = await this.pool.query(
       `select distinct on (e.product_id, e.format_id)
               e.product_id, e.format_id, e.id as entry_id, e.base_price, e.max_discount, e.min_price,
@@ -482,7 +483,7 @@ export class CatalogService {
       .map((r): MassChangeRow => {
         const oldPrice = money(r.base_price)!;
         const newPrice = change.mode === 'percent' ? applyPercent(oldPrice, change.value) : change.value;
-        const label = [r.m_name, r.t_name, r.density_gsm ? `${r.density_gsm} г/м²` : null, r.format_id ? `${size(r.width_cm)}×${size(r.length_cm)} см, ${r.sheets_per_pack} л.` : null]
+        const label = [r.m_name, r.t_name, r.density_gsm ? `${r.density_gsm} ${u.gsm}` : null, r.format_id ? `${size(r.width_cm)}×${size(r.length_cm)} ${u.cm}, ${r.sheets_per_pack} ${u.sh}` : null]
           .filter(Boolean)
           .join(' · ');
         return {

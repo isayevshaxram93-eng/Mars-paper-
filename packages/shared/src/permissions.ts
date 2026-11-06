@@ -157,6 +157,8 @@ export const SCREENS = {
   home: null,
   clients: ['clients.all', 'clients.own'],
   catalog: ['stock.view'],
+  warehouse: ['receiving.enter', 'receiving.confirm', 'issue.goods', 'stock_adjust.enter', 'stock_adjust.confirm'],
+  cutter: ['cutting.work'],
   staff: ['staff.manage'],
   journal: ['journal.view'],
   profile: null,

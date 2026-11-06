@@ -58,6 +58,7 @@ export const ERROR_CODES = [
   'NOT_FOUND',
   'DUPLICATE',
   'NAME_MATCH',
+  'NOT_ENOUGH',
   'CONFLICT',
   'BAD_REQUEST',
 ] as const;
@@ -119,5 +120,17 @@ export const AUDIT_ACTIONS = [
   'catalog.format_state',
   'catalog.price_set',
   'catalog.price_mass_changed',
+  'stock.receipt_created',
+  'stock.receipt_cancelled',
+  'stock.receipt_confirmed',
+  'stock.roll_taken',
+  'stock.roll_returned',
+  'stock.reserved',
+  'stock.reservation_extended',
+  'stock.reservation_cancelled',
+  'stock.issued',
+  'stock.correction_requested',
+  'stock.correction_confirmed',
+  'stock.correction_rejected',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

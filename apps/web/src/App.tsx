@@ -11,6 +11,8 @@ import { JournalScreen } from './screens/Journal';
 import { ProfileScreen } from './screens/Profile';
 import { ClientsScreen, type ClientsPanel } from './screens/clients/ClientsScreen';
 import { CatalogScreen, type CatalogPanel } from './screens/catalog/CatalogScreen';
+import { CutterScreen } from './screens/stock/CutterScreen';
+import { WarehouseScreen, type WarehousePanel } from './screens/stock/WarehouseScreen';
 import { StaffScreen, type StaffPanel } from './screens/Staff';
 import { Shell, useScreen } from './Shell';
 import { errorText } from './ui';
@@ -21,6 +23,7 @@ function Workspace({ me }: { me: Me }) {
   const [staffPanel, setStaffPanel] = useState<StaffPanel>({ kind: 'none' });
   const [clientsPanel, setClientsPanel] = useState<ClientsPanel>({ kind: 'none' });
   const [catalogPanel, setCatalogPanel] = useState<CatalogPanel>({ kind: 'none' });
+  const [warehousePanel, setWarehousePanel] = useState<WarehousePanel>({ kind: 'none' });
   const title = t(`nav.${screen}`);
 
   const action =
@@ -34,6 +37,11 @@ function Workspace({ me }: { me: Me }) {
         <Icon name="plus" />
         <span className="lbl">{t('catalog.add')}</span>
       </button>
+    ) : screen === 'warehouse' && hasPermission(me, 'receiving.enter') ? (
+      <button type="button" className="btn primary" onClick={() => setWarehousePanel({ kind: 'newReceipt' })}>
+        <Icon name="plus" />
+        <span className="lbl">{t('warehouse.receipt.new')}</span>
+      </button>
     ) : screen === 'staff' ? (
       <button type="button" className="btn primary" onClick={() => setStaffPanel({ kind: 'create' })}>
         <Icon name="userplus" />
@@ -41,11 +49,15 @@ function Workspace({ me }: { me: Me }) {
       </button>
     ) : undefined;
 
+  // Резчик работает на телефоне на своём экране из двух действий (У-2); профиль — общий.
+  if (me.role === 'cutter' && screen !== 'profile') return <CutterScreen me={me} onProfile={() => go('profile')} />;
+
   return (
     <Shell me={me} screen={screen} go={go} title={title} action={action}>
       {screen === 'home' && <HomeScreen me={me} go={go} />}
       {screen === 'clients' && <ClientsScreen me={me} panel={clientsPanel} setPanel={setClientsPanel} />}
       {screen === 'catalog' && <CatalogScreen me={me} panel={catalogPanel} setPanel={setCatalogPanel} />}
+      {screen === 'warehouse' && <WarehouseScreen me={me} panel={warehousePanel} setPanel={setWarehousePanel} />}
       {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
       {screen === 'journal' && <JournalScreen />}
       {screen === 'profile' && <ProfileScreen me={me} go={go} />}

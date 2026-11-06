@@ -111,6 +111,8 @@ export function HomeScreen({ me, go }: { me: Me; go: (s: Screen, q?: string) => 
   const { t } = useTranslation();
   const now: string[] = [t('home.now.login'), t('home.now.language')];
   if (hasPermission(me, 'clients.all') || hasPermission(me, 'clients.own')) now.push(t('home.now.clients'));
+  if (hasPermission(me, 'stock.view')) now.push(t('home.now.catalog'));
+  if (hasPermission(me, 'stock.view') || hasPermission(me, 'cutting.work')) now.push(t('home.now.stock'));
   if (hasPermission(me, 'staff.manage')) now.push(t('home.now.staff'));
   if (hasPermission(me, 'journal.view')) now.push(t('home.now.journal'));
   return (

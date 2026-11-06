@@ -132,3 +132,6 @@ export * from './schema.clients';
 
 // Каталог и цены (шаг 4).
 export * from './schema.catalog';
+
+// Склад-минимум (шаг 5).
+export * from './schema.stock';

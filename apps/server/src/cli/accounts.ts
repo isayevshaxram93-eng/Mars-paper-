@@ -241,6 +241,128 @@ async function testCatalog(): Promise<void> {
   }
 }
 
+/**
+ * Только для разработки: вымышленный склад по тестовому каталогу (DEMO-…).
+ * Создаётся через ту же логику, что и в программе, — с историей каждого рулона.
+ */
+async function testStock(): Promise<void> {
+  const env = loadEnv();
+  if (env.NODE_ENV === 'production') throw new Error('Тестовый склад на рабочем сервере запрещён.');
+  const pool = createPool(env.DATABASE_URL, 1);
+  try {
+    const { rows: had } = await pool.query(`select 1 from receipts limit 1`);
+    if (had.length) {
+      console.log('На складе уже есть поступления.');
+      return;
+    }
+    const { rows: who } = await pool.query<{ login: string; id: string }>(
+      `select login, id from users where login in ('test.chief', 'test.warehouse', 'test.cutter', 'test.manager')`,
+    );
+    const id = (l: string) => who.find((w) => w.login === l)?.id;
+    if (!id('test.chief') || !id('test.warehouse')) throw new Error('Сначала: npm run test-accounts и npm run test-catalog');
+    const { rows: items } = await pool.query<{ pid: string; fid: string; m: string; cat: string; label: string }>(
+      `select p.id as pid, f.id as fid, p.manufacturer_id as m, p.category as cat,
+              m.name || ' ' || t.name || coalesce(' ' || p.density_gsm, '') || ' ' || f.width_cm as label
+         from products p join manufacturers m on m.id = p.manufacturer_id join material_types t on t.id = p.type_id
+         join product_formats f on f.product_id = p.id where m.name like 'DEMO-%' order by m.name, t.name, p.density_gsm, f.width_cm`,
+    );
+    const seq = async (c: import('pg').PoolClient, prefix: string) => {
+      const { rows } = await c.query<{ v: number }>(
+        `insert into document_sequences (prefix, next_value) values ($1, 2)
+         on conflict (prefix) do update set next_value = document_sequences.next_value + 1 returning next_value - 1 as v`,
+        [prefix],
+      );
+      return `${prefix}-${String(rows[0]!.v).padStart(6, '0')}`;
+    };
+    // Вымышленные веса рулонов по позициям каталога.
+    const plan: Array<[number, string[]]> = [
+      [0, ['755', '780', '700', '750']],
+      [1, ['640.5', '655']],
+      [2, ['612', '598']],
+      [3, ['820', '805']],
+      [5, ['910', '880.5']],
+      [7, ['702', '715']],
+    ];
+    const client = await pool.connect();
+    const units: string[] = [];
+    try {
+      await client.query('begin');
+      const num = await seq(client, 'P');
+      const { rows: r } = await client.query<{ id: string }>(
+        `insert into receipts (number, status, created_by, decided_by, decided_at) values ($1, 'confirmed', $2, $3, now()) returning id`,
+        [num, id('test.chief'), id('test.warehouse')],
+      );
+      for (const [idx, weights] of plan) {
+        const it = items[idx];
+        if (!it) continue;
+        const { rows: g } = await client.query<{ id: string }>(
+          `insert into receipt_groups (receipt_id, product_id, format_id, cost_per_kg_usd) values ($1, $2, $3, 0.65) returning id`,
+          [r[0]!.id, it.pid, it.fid],
+        );
+        for (const w of weights) {
+          const n = await seq(client, it.cat === 'china_sheets' ? 'U' : 'R');
+          const { rows: u } = await client.query<{ id: string }>(
+            `insert into stock_units (number, product_id, format_id, manufacturer_id, receipt_id, group_id, declared_weight_kg,
+                                      initial_weight_kg, current_weight_kg, cost_per_kg_usd, state)
+             values ($1, $2, $3, $4, $5, $6, $7, $7, $7, 0.65, 'free') returning id`,
+            [n, it.pid, it.fid, it.m, r[0]!.id, g[0]!.id, w],
+          );
+          await client.query(
+            `insert into stock_movements (unit_id, type, delta_kg, weight_after_kg, by_id) values ($1, 'receipt', $2, $2, $3)`,
+            [u[0]!.id, w, id('test.warehouse')],
+          );
+          units.push(u[0]!.id);
+        }
+      }
+      // Резерв двух рулонов под будущий заказ (вымышленный).
+      const { rows: res } = await client.query<{ id: string }>(
+        `insert into reservations (kind, product_id, format_id, note, expires_at, created_by)
+         select 'units', product_id, format_id, 'Тестовый резерв', now() + interval '3 days', $2 from stock_units where id = $1 returning id`,
+        [units[1], id('test.manager')],
+      );
+      await client.query(`update stock_units set state = 'reserved', reservation_id = $1 where id = any($2::uuid[])`, [res[0]!.id, [units[1], units[2]]]);
+      // Один рулон у резчика, один — частично израсходован.
+      if (id('test.cutter')) {
+        await client.query(`update stock_units set state = 'cutting', cutter_id = $2, taken_at = now() where id = $1`, [units[4], id('test.cutter')]);
+        await client.query(
+          `insert into stock_movements (unit_id, type, delta_kg, weight_after_kg, by_id) values ($1, 'cut_take', 0, 640.5, $2)`,
+          [units[4], id('test.cutter')],
+        );
+      }
+      await client.query(`update stock_units set current_weight_kg = 312.4 where id = $1`, [units[3]]);
+      await client.query(
+        `insert into stock_movements (unit_id, type, delta_kg, weight_after_kg, by_id) values ($1, 'cut_return', -437.6, 312.4, $2)`,
+        [units[3], id('test.cutter') ?? id('test.warehouse')],
+      );
+      // Поступление, которое ждёт проверки складом.
+      const num2 = await seq(client, 'P');
+      const { rows: r2 } = await client.query<{ id: string }>(`insert into receipts (number, created_by) values ($1, $2) returning id`, [num2, id('test.chief')]);
+      const it = items[0]!;
+      const { rows: g2 } = await client.query<{ id: string }>(
+        `insert into receipt_groups (receipt_id, product_id, format_id, cost_per_kg_usd) values ($1, $2, $3, 0.66) returning id`,
+        [r2[0]!.id, it.pid, it.fid],
+      );
+      for (const [w, f] of [['760', 'GX-55120'], ['748.5', 'GX-55121'], ['771', 'GX-55122']]) {
+        const n = await seq(client, 'R');
+        await client.query(
+          `insert into stock_units (number, product_id, format_id, manufacturer_id, receipt_id, group_id, declared_weight_kg, factory_number, cost_per_kg_usd)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, 0.66)`,
+          [n, it.pid, it.fid, it.m, r2[0]!.id, g2[0]!.id, w, f],
+        );
+      }
+      await client.query('commit');
+    } catch (err) {
+      await client.query('rollback');
+      throw err;
+    } finally {
+      client.release();
+    }
+    console.log(`Добавлен вымышленный склад: ${units.length} рулонов, резерв, рулон в резке и поступление на проверке.`);
+  } finally {
+    await pool.end();
+  }
+}
+
 const command = process.argv[2];
 const run =
   command === 'create-owner'
@@ -251,9 +373,11 @@ const run =
         ? testClients
         : command === 'test-catalog'
           ? testCatalog
-          : null;
+          : command === 'test-stock'
+            ? testStock
+            : null;
 if (!run) {
-  console.error('Команды: create-owner, test-accounts, test-clients, test-catalog');
+  console.error('Команды: create-owner, test-accounts, test-clients, test-catalog, test-stock');
   process.exit(1);
 }
 run().catch((err: unknown) => {

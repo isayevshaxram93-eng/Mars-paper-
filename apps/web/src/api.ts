@@ -3,6 +3,13 @@ import type {
   AccessGrant,
   AccessRequest,
   ApiErrorBody,
+  CorrectionView,
+  CutterView,
+  ReceiptView,
+  ReservationView,
+  StockRow,
+  UnitDetails,
+  UnitState,
   CatalogProduct,
   CatalogRefs,
   Category,
@@ -184,6 +191,39 @@ export const api = {
   massPreview: (body: MassChangeBody) => call<MassChangeRow[]>('POST', '/catalog/mass-change/preview', body),
   massApply: (body: MassChangeBody & { expected: Record<string, string> }) =>
     call<{ changed: number }>('POST', '/catalog/mass-change/apply', body),
+
+  // ---------- Склад ----------
+  stock: (category: Category, signal?: AbortSignal) => call<StockRow[]>('GET', `/stock?category=${category}`, undefined, signal),
+  unit: (id: string, signal?: AbortSignal) => call<UnitDetails>('GET', `/stock/units/${id}`, undefined, signal),
+  findUnit: (q: string, signal?: AbortSignal) =>
+    call<Array<{ id: string; number: string; label: string; currentKg: string; state: UnitState }>>(
+      'GET',
+      `/stock/units/find?q=${encodeURIComponent(q)}`,
+      undefined,
+      signal,
+    ),
+  receipts: (status: 'awaiting' | 'done', signal?: AbortSignal) =>
+    call<ReceiptView[]>('GET', `/stock/receipts?status=${status}`, undefined, signal),
+  createReceipt: (body: {
+    note: string | null;
+    idempotencyKey: string;
+    groups: Array<{ productId: string; formatId: string; costPerKgUsd: string | null; units: Array<{ weightKg: string; factoryNumber: string | null }> }>;
+  }) => call<{ id: string }>('POST', '/stock/receipts', body),
+  cancelReceipt: (id: string) => call<void>('POST', `/stock/receipts/${id}/cancel`),
+  confirmReceipt: (id: string, lines: Array<{ unitId: string; actualKg: string | null }>) =>
+    call<void>('POST', `/stock/receipts/${id}/confirm`, { lines }),
+  cutter: (signal?: AbortSignal) => call<CutterView>('GET', '/stock/cutter', undefined, signal),
+  takeRoll: (id: string) => call<void>('POST', `/stock/cutter/${id}/take`),
+  returnRemainder: (id: string, remainderKg: string) => call<void>('POST', `/stock/cutter/${id}/remainder`, { remainderKg }),
+  reservations: (signal?: AbortSignal) => call<ReservationView[]>('GET', '/stock/reservations', undefined, signal),
+  issueReservation: (id: string) => call<void>('POST', `/stock/reservations/${id}/issue`),
+  extendReservation: (id: string, expiresAt: string) => call<void>('POST', `/stock/reservations/${id}/extend`, { expiresAt }),
+  cancelReservation: (id: string, reason: string) => call<void>('POST', `/stock/reservations/${id}/cancel`, { reason }),
+  corrections: (status: 'awaiting' | 'done', signal?: AbortSignal) =>
+    call<CorrectionView[]>('GET', `/stock/corrections?status=${status}`, undefined, signal),
+  requestCorrection: (body: { unitId: string; newKg: string; reason: string }) => call<{ id: string }>('POST', '/stock/corrections', body),
+  decideCorrection: (id: string, confirm: boolean, note: string | null) =>
+    call<void>('POST', `/stock/corrections/${id}/decide`, { confirm, note }),
 };
 
 export interface MassChangeBody {
