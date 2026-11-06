@@ -129,3 +129,6 @@ export const auditLog = pgTable(
 
 // Клиенты (шаг 3) — отдельным файлом, чтобы схема оставалась читаемой.
 export * from './schema.clients';
+
+// Каталог и цены (шаг 4).
+export * from './schema.catalog';

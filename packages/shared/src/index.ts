@@ -4,3 +4,4 @@ export * from './health';
 export * from './permissions';
 export * from './auth';
 export * from './clients';
+export * from './catalog';

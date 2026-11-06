@@ -87,6 +87,7 @@ describe('права сотрудников (ТЗ 1.1, раздел 8)', () => {
       expect(canOpenScreen(a, 'staff')).toBe(role === 'owner' || role === 'chief_manager');
       expect(canOpenScreen(a, 'journal')).toBe(role === 'owner');
       expect(canOpenScreen(a, 'clients')).toBe(['owner', 'chief_manager', 'manager'].includes(role));
+      expect(canOpenScreen(a, 'catalog')).toBe(role !== 'cutter');
     }
   });
 });

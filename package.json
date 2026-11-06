@@ -21,6 +21,7 @@
     "create-owner": "npm run accounts -w @mars/server -- create-owner",
     "test-accounts": "npm run accounts -w @mars/server -- test-accounts",
     "test-clients": "npm run accounts -w @mars/server -- test-clients",
+    "test-catalog": "npm run accounts -w @mars/server -- test-catalog",
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
     "dev": "node scripts/dev.mjs",

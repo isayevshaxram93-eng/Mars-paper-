@@ -151,11 +151,12 @@ export const ASSIGNABLE_ROLES: readonly Role[] = [
 
 /**
  * Разделы программы (ТЗ 1.1, раздел 6) и права, любое из которых открывает раздел.
- * Готовы: «Мои дела», «Клиенты», «Сотрудники», «Журнал» и профиль.
+ * Готовы: «Мои дела», «Клиенты», «Каталог и цены», «Сотрудники», «Журнал» и профиль.
  */
 export const SCREENS = {
   home: null,
   clients: ['clients.all', 'clients.own'],
+  catalog: ['stock.view'],
   staff: ['staff.manage'],
   journal: ['journal.view'],
   profile: null,

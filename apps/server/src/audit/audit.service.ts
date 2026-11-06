@@ -11,7 +11,7 @@ import { auditLog, clients, users } from '../db/schema';
 export interface AuditRecord {
   actorId: string | null;
   action: AuditAction;
-  objectType?: 'user' | 'client';
+  objectType?: 'user' | 'client' | 'product';
   objectId?: string;
   oldValues?: Record<string, unknown>;
   newValues?: Record<string, unknown>;
@@ -53,7 +53,12 @@ export class AuditService {
         action: auditLog.action,
         objectType: auditLog.objectType,
         objectId: auditLog.objectId,
-        objectName: sql<string | null>`coalesce(${target.fullName}, ${clients.name})`,
+        // Название товара для журнала: «GAMA FBB 230 г/м²».
+        objectName: sql<string | null>`coalesce(${target.fullName}, ${clients.name},
+          case when ${auditLog.objectType} = 'product' then (
+            select concat_ws(' ', m.name, t.name, case when p.density_gsm is not null then p.density_gsm || ' г/м²' end)
+              from products p join manufacturers m on m.id = p.manufacturer_id join material_types t on t.id = p.type_id
+             where p.id::text = ${auditLog.objectId}) end)`,
         oldValues: auditLog.oldValues,
         newValues: auditLog.newValues,
         reason: auditLog.reason,

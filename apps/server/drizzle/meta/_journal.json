@@ -29,6 +29,13 @@
       "when": 1793939405382,
       "tag": "0003_clients_decisions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793942051962,
+      "tag": "0004_catalog",
+      "breakpoints": true
     }
   ]
 }

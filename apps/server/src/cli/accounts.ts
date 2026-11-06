@@ -179,11 +179,81 @@ async function testClients(): Promise<void> {
   }
 }
 
+/**
+ * Только для разработки: вымышленный каталог для проверки раздела «Каталог и цены».
+ * Производители и цены придуманы (TEST-…, DEMO-…), настоящих данных нет.
+ */
+async function testCatalog(): Promise<void> {
+  const env = loadEnv();
+  if (env.NODE_ENV === 'production') throw new Error('Тестовый каталог на рабочем сервере запрещён.');
+  const pool = createPool(env.DATABASE_URL, 1);
+  try {
+    const { rows: had } = await pool.query(`select 1 from manufacturers where name like 'DEMO-%' limit 1`);
+    if (had.length) {
+      console.log('Тестовый каталог уже есть.');
+      return;
+    }
+    const { rows: chief } = await pool.query<{ id: string }>(`select id from users where login = 'test.chief'`);
+    const by = chief[0]?.id ?? null;
+    const ref = async (table: 'manufacturers' | 'material_types', name: string, kind?: string) => {
+      const { rows } = await pool.query<{ id: string }>(
+        table === 'manufacturers'
+          ? `insert into manufacturers (name, name_norm, created_by) values ($1, $2, $3) returning id`
+          : `insert into material_types (kind, name, name_norm, created_by) values ($4, $1, $2, $3) returning id`,
+        table === 'manufacturers' ? [name, normalizeName(name), by] : [name, normalizeName(name), by, kind],
+      );
+      return rows[0]!.id;
+    };
+    const m1 = await ref('manufacturers', 'DEMO-ALFA');
+    const m2 = await ref('manufacturers', 'DEMO-BETA');
+    const fbb = await ref('material_types', 'FBB', 'paper');
+    const kraft = await ref('material_types', 'Крафт', 'paper');
+    const gloss = await ref('material_types', 'Глянцевая', 'laminate');
+    const product = async (category: string, m: string, ty: string, gsm: number | null, widths: string[], price: [number, number, number | null] | null) => {
+      const { rows } = await pool.query<{ id: string }>(
+        `insert into products (category, manufacturer_id, type_id, density_gsm, created_by) values ($1, $2, $3, $4, $5) returning id`,
+        [category, m, ty, gsm, by],
+      );
+      const id = rows[0]!.id;
+      for (const w of widths) await pool.query(`insert into product_formats (product_id, width_cm, created_by) values ($1, $2, $3)`, [id, w, by]);
+      if (price) {
+        await pool.query(`insert into price_entries (product_id, base_price, max_discount, min_price, created_by) values ($1, $2, $3, $4, $5)`, [id, ...price, by]);
+      }
+      return id;
+    };
+    await product('roll_paper', m1, fbb, 230, ['62', '70', '84'], [15_000, 500, null]);
+    await product('roll_paper', m1, fbb, 250, ['62', '70'], [15_400, 500, 15_000]);
+    await product('roll_paper', m1, kraft, 80, ['84', '100'], [12_500, 300, null]);
+    await product('roll_paper', m2, fbb, 300, ['70', '100'], [16_200, 400, null]);
+    await product('roll_paper', m2, kraft, 120, ['62'], null);
+    await product('laminate', m1, gloss, null, ['105'], [42_000, 1_000, null]);
+    const sheets = await product('china_sheets', m2, fbb, 250, [], null);
+    for (const [w, l, n, p] of [['70', '100', 100, 310_000], ['70', '100', 250, 760_000]] as const) {
+      const { rows } = await pool.query<{ id: string }>(
+        `insert into product_formats (product_id, width_cm, length_cm, sheets_per_pack, created_by) values ($1, $2, $3, $4, $5) returning id`,
+        [sheets, w, l, n, by],
+      );
+      await pool.query(`insert into price_entries (product_id, format_id, base_price, max_discount, created_by) values ($1, $2, $3, 10000, $4)`, [sheets, rows[0]!.id, p, by]);
+    }
+    console.log('Добавлен вымышленный каталог: 7 товаров, цены, форматы.');
+  } finally {
+    await pool.end();
+  }
+}
+
 const command = process.argv[2];
 const run =
-  command === 'create-owner' ? createOwner : command === 'test-accounts' ? testAccounts : command === 'test-clients' ? testClients : null;
+  command === 'create-owner'
+    ? createOwner
+    : command === 'test-accounts'
+      ? testAccounts
+      : command === 'test-clients'
+        ? testClients
+        : command === 'test-catalog'
+          ? testCatalog
+          : null;
 if (!run) {
-  console.error('Команды: create-owner, test-accounts, test-clients');
+  console.error('Команды: create-owner, test-accounts, test-clients, test-catalog');
   process.exit(1);
 }
 run().catch((err: unknown) => {

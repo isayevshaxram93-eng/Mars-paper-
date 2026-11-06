@@ -10,6 +10,7 @@ import { HomeScreen } from './screens/Home';
 import { JournalScreen } from './screens/Journal';
 import { ProfileScreen } from './screens/Profile';
 import { ClientsScreen, type ClientsPanel } from './screens/clients/ClientsScreen';
+import { CatalogScreen, type CatalogPanel } from './screens/catalog/CatalogScreen';
 import { StaffScreen, type StaffPanel } from './screens/Staff';
 import { Shell, useScreen } from './Shell';
 import { errorText } from './ui';
@@ -19,6 +20,7 @@ function Workspace({ me }: { me: Me }) {
   const [screen, go] = useScreen(me);
   const [staffPanel, setStaffPanel] = useState<StaffPanel>({ kind: 'none' });
   const [clientsPanel, setClientsPanel] = useState<ClientsPanel>({ kind: 'none' });
+  const [catalogPanel, setCatalogPanel] = useState<CatalogPanel>({ kind: 'none' });
   const title = t(`nav.${screen}`);
 
   const action =
@@ -26,6 +28,11 @@ function Workspace({ me }: { me: Me }) {
       <button type="button" className="btn primary" onClick={() => setClientsPanel({ kind: 'create' })}>
         <Icon name="userplus" />
         <span className="lbl">{hasPermission(me, 'clients.all') ? t('clients.add') : t('clients.addRequest')}</span>
+      </button>
+    ) : screen === 'catalog' && hasPermission(me, 'prices.manage') ? (
+      <button type="button" className="btn primary" onClick={() => setCatalogPanel({ kind: 'create' })}>
+        <Icon name="plus" />
+        <span className="lbl">{t('catalog.add')}</span>
       </button>
     ) : screen === 'staff' ? (
       <button type="button" className="btn primary" onClick={() => setStaffPanel({ kind: 'create' })}>
@@ -38,6 +45,7 @@ function Workspace({ me }: { me: Me }) {
     <Shell me={me} screen={screen} go={go} title={title} action={action}>
       {screen === 'home' && <HomeScreen me={me} go={go} />}
       {screen === 'clients' && <ClientsScreen me={me} panel={clientsPanel} setPanel={setClientsPanel} />}
+      {screen === 'catalog' && <CatalogScreen me={me} panel={catalogPanel} setPanel={setCatalogPanel} />}
       {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
       {screen === 'journal' && <JournalScreen />}
       {screen === 'profile' && <ProfileScreen me={me} go={go} />}

@@ -3,6 +3,12 @@ import type {
   AccessGrant,
   AccessRequest,
   ApiErrorBody,
+  CatalogProduct,
+  CatalogRefs,
+  Category,
+  MassChangeRow,
+  PriceHistoryEntry,
+  PriceTerms,
   CallResult,
   ClientCard,
   ClientRow,
@@ -151,7 +157,44 @@ export const api = {
   grantAccess: (body: { managerId: string; scope: GrantScope; targetManagerId?: string | null; clientId?: string | null; canEdit: boolean }) =>
     call<{ id: string }>('POST', '/client-access/grants', body),
   revokeAccess: (id: string) => call<void>('POST', `/client-access/grants/${id}/revoke`),
+
+  // ---------- Каталог и цены ----------
+  catalog: (category: Category, includeInactive: boolean, signal?: AbortSignal) =>
+    call<CatalogProduct[]>('GET', `/catalog?category=${category}&inactive=${includeInactive ? 1 : 0}`, undefined, signal),
+  catalogRefs: (signal?: AbortSignal) => call<CatalogRefs>('GET', '/catalog/refs', undefined, signal),
+  priceHistory: (productId: string, signal?: AbortSignal) =>
+    call<PriceHistoryEntry[]>('GET', `/catalog/${productId}/history`, undefined, signal),
+  createProduct: (body: {
+    category: Category;
+    manufacturerId: string | null;
+    manufacturerName: string | null;
+    typeId: string | null;
+    typeName: string | null;
+    densityGsm: number | null;
+  }) => call<{ id: string }>('POST', '/catalog/products', body),
+  setProductActive: (id: string, active: boolean) => call<void>('PUT', `/catalog/products/${id}/active`, { active }),
+  addFormat: (id: string, body: { widthCm: string; lengthCm: string | null; sheetsPerPack: number | null }) =>
+    call<{ id: string }>('POST', `/catalog/products/${id}/formats`, body),
+  setFormatActive: (id: string, fid: string, active: boolean) =>
+    call<void>('PUT', `/catalog/products/${id}/formats/${fid}/active`, { active }),
+  setPrice: (
+    id: string,
+    body: PriceTerms & { formatId: string | null; expectedEntryId: string | null; reason: string | null },
+  ) => call<{ entryId: string }>('POST', `/catalog/products/${id}/prices`, body),
+  massPreview: (body: MassChangeBody) => call<MassChangeRow[]>('POST', '/catalog/mass-change/preview', body),
+  massApply: (body: MassChangeBody & { expected: Record<string, string> }) =>
+    call<{ changed: number }>('POST', '/catalog/mass-change/apply', body),
 };
+
+export interface MassChangeBody {
+  category: Category;
+  manufacturerId?: string;
+  typeId?: string;
+  densityGsm?: number;
+  itemIds?: string[];
+  mode: 'percent' | 'price';
+  value: string | number;
+}
 
 export interface ClientFields {
   name: string;

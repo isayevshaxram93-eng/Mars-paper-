@@ -113,5 +113,11 @@ export const AUDIT_ACTIONS = [
   'client.access_decided',
   'client.access_granted',
   'client.access_revoked',
+  'catalog.product_created',
+  'catalog.product_state',
+  'catalog.format_added',
+  'catalog.format_state',
+  'catalog.price_set',
+  'catalog.price_mass_changed',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

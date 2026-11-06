@@ -93,6 +93,20 @@ const PATHS = {
   ),
   check: <path d="M20 6 9 17l-5-5" />,
   plus: <path d="M5 12h14M12 5v14" />,
+  roll: (
+    <>
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+      <path d="M12 5v.01" />
+    </>
+  ),
+  percent: (
+    <>
+      <path d="M19 5 5 19" />
+      <circle cx="6.5" cy="6.5" r="2.5" />
+      <circle cx="17.5" cy="17.5" r="2.5" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="8" />
