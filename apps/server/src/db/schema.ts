@@ -135,3 +135,6 @@ export * from './schema.catalog';
 
 // Склад-минимум (шаг 5).
 export * from './schema.stock';
+
+// Заказы (шаг 6).
+export * from './schema.orders';

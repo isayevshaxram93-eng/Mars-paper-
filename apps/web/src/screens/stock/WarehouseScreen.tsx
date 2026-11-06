@@ -9,6 +9,7 @@ import { ErrorNote, Field } from '../../ui';
 import { productLabel } from '../catalog/CatalogScreen';
 import { fmtKg } from './StockTab';
 import { UnitCard } from './UnitCard';
+import { IssueOrders } from '../orders/IssueOrders';
 
 export type WarehousePanel =
   | { kind: 'none' }
@@ -423,7 +424,13 @@ function ReceiptsTab({ me, selected, onOpen }: { me: Me; selected: string | null
 
 // ---------- Выдача (Р-06) и резервы (С5-4) ----------
 
+/** Заведующий складом выдаёт заказы; главный менеджер видит резервы и продлевает их (С5-4, З6-1). */
 function IssueTab({ me }: { me: Me }) {
+  if (hasPermission(me, 'issue.goods')) return <IssueOrders />;
+  return <ReservationsList me={me} />;
+}
+
+function ReservationsList({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['reservations'], queryFn: ({ signal }) => api.reservations(signal), refetchInterval: 30_000 });
@@ -470,24 +477,34 @@ function IssueTab({ me }: { me: Me }) {
                   .join(' · ')}
               </span>
               <span className={r.expired ? 'warn-text small' : 'cl'}>
-                {r.expired ? t('warehouse.issue.expired') : t('warehouse.issue.until', { date: formatDateTime(r.expiresAt, i18n.language) })}
+                {r.expired
+                  ? t('warehouse.issue.expired')
+                  : r.expiresAt
+                    ? t('warehouse.issue.until', { date: formatDateTime(r.expiresAt, i18n.language) })
+                    : t('orders.reserve.noTerm')}
               </span>
             </div>
             <div className="item-full row-btns">
-              {canIssue && r.kind === 'units' && (
+              {canIssue && r.kind === 'units' && !r.orderId && (
                 <button type="button" className="btn sm" disabled={issue.isPending} onClick={() => issue.mutate(r.id)}>
                   <Icon name="truck" />
                   {t('warehouse.issue.issue')}
                 </button>
               )}
-              {canDecide && <span className="cl ext-label">{t('warehouse.issue.extendLabel')}</span>}
+              {r.orderId && (
+                <a className="btn quiet sm" href={`#/orders?id=${r.orderId}`}>
+                  {t('orders.openOrder')}
+                </a>
+              )}
+              {canDecide && r.expiresAt && <span className="cl ext-label">{t('warehouse.issue.extendLabel')}</span>}
               {canDecide &&
+                r.expiresAt &&
                 [1, 3, 7].map((d) => (
                   <button key={d} type="button" className="btn quiet sm" disabled={extend.isPending} onClick={() => extend.mutate({ id: r.id, days: d })}>
                     {t('warehouse.issue.extend', { count: d })}
                   </button>
                 ))}
-              {canDecide && cancelling !== r.id && (
+              {canDecide && !r.orderId && cancelling !== r.id && (
                 <button type="button" className="btn quiet sm danger" onClick={() => setCancelling(r.id)}>
                   {t('warehouse.issue.cancel')}
                 </button>

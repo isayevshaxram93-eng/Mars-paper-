@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api, fetchHealth } from '../api';
 import { formatDateTime } from '../i18n';
 import { Icon } from '../icons';
+import { OrdersAttention } from './orders/Attention';
 
 function StatusRow({ label, ok, value }: { label: string; ok: boolean | null; value: string }) {
   const state = ok === null ? 'wait' : ok ? 'ok' : 'bad';
@@ -111,6 +112,7 @@ export function HomeScreen({ me, go }: { me: Me; go: (s: Screen, q?: string) => 
   const { t } = useTranslation();
   const now: string[] = [t('home.now.login'), t('home.now.language')];
   if (hasPermission(me, 'clients.all') || hasPermission(me, 'clients.own')) now.push(t('home.now.clients'));
+  if (hasPermission(me, 'orders.all') || hasPermission(me, 'orders.own')) now.push(t('home.now.orders'));
   if (hasPermission(me, 'stock.view')) now.push(t('home.now.catalog'));
   if (hasPermission(me, 'stock.view') || hasPermission(me, 'cutting.work')) now.push(t('home.now.stock'));
   if (hasPermission(me, 'staff.manage')) now.push(t('home.now.staff'));
@@ -123,6 +125,7 @@ export function HomeScreen({ me, go }: { me: Me; go: (s: Screen, q?: string) => 
           <p>{t('home.role', { role: t(`roles.${me.role}`) })}</p>
         </div>
       </section>
+      <OrdersAttention me={me} />
       <Attention me={me} go={go} />
       <section className="panel" aria-labelledby="now-title">
         <div className="ph">

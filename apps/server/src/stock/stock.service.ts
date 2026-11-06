@@ -1,7 +1,9 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
+  allocateConsumption,
   hasPermission,
   kgToTenths,
+  reserveTenths,
   tenthsToKg,
   type CorrectionView,
   type CutterView,
@@ -465,8 +467,43 @@ export class StockService {
         where u.state = 'cutting' and u.cutter_id = $1 order by u.taken_at`,
       [ctx.user.id],
     );
-    // Резчик видит только свободные рулоны бумаги — «только при выборе рулона» (раздел 8 ТЗ).
-    const rows = (await this.stock('roll_paper')).filter((r) => r.units.some((u) => u.state === 'free'));
+    // Заказы «Передан в цех», которые ждут резки (З6-3): срочные — вверху (№125).
+    const { rows: waiting } = await this.pool.query(
+      `select l.id, l.product_id, l.format_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, o.number, o.urgent, c.name as client,
+              coalesce(r.weight_kg, 0) as reserved
+         from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
+         left join reservations r on r.id = l.reservation_id
+        where l.kind = 'sheets' and l.state = 'open' and l.actual_kg is null and o.status = 'in_workshop'
+        order by o.urgent desc, o.workshop_at, l.position`,
+    );
+    const { rows: links } = await this.pool.query<{ unit_id: string; line_id: string }>(
+      `select c.unit_id, cl.line_id from roll_cuts c join roll_cut_lines cl on cl.cut_id = c.id
+        where c.returned_at is null and c.cutter_id = $1`,
+      [ctx.user.id],
+    );
+    const { rows: mineLines } = links.length
+      ? await this.pool.query(
+          `select l.id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved
+             from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
+             left join reservations r on r.id = l.reservation_id where l.id = any($1::uuid[])`,
+          [links.map((l) => l.line_id)],
+        )
+      : { rows: [] as Array<Record<string, never>> };
+    const cm = UNITS[ctx.user.locale].cm;
+    const toLine = (l: { id: string; sheet_width_cm: string; sheet_length_cm: string; sheets: number; number: string; urgent: boolean; client: string; reserved: string }) => ({
+      lineId: l.id,
+      orderNumber: l.number,
+      urgent: l.urgent,
+      clientName: l.client,
+      sheet: `${Number(l.sheet_width_cm)}×${Number(l.sheet_length_cm)} ${cm}`,
+      sheets: l.sheets,
+      reservedKg: kg(String(l.reserved))!,
+    });
+    // Резчик видит только свободные рулоны бумаги тех форматов, которые ждут резки —
+    // «только при выборе рулона» (раздел 8 ТЗ).
+    const rows = (await this.stock('roll_paper')).filter(
+      (r) => r.units.some((u) => u.state === 'free') && waiting.some((w) => w.product_id === r.productId && w.format_id === r.formatId),
+    );
     return {
       mine: mine.map((u) => ({
         id: u.id,
@@ -475,55 +512,122 @@ export class StockService {
         format: fmt(u, ctx.user.locale),
         weightKg: kg(u.current_weight_kg)!,
         takenAt: u.taken_at.toISOString(),
+        lines: mineLines.filter((l) => links.some((k) => k.unit_id === u.id && k.line_id === l.id)).map(toLine),
       })),
       groups: rows.map((r) => ({
         productId: r.productId,
         formatId: r.formatId,
         label: [r.manufacturer, r.type, r.densityGsm ? `${r.densityGsm} ${UNITS[ctx.user.locale].gsm}` : null].filter(Boolean).join(' '),
-        format: `${r.widthCm} ${UNITS[ctx.user.locale].cm}`,
+        format: `${r.widthCm} ${cm}`,
         units: r.units.filter((u) => u.state === 'free'),
+        orders: waiting.filter((w) => w.product_id === r.productId && w.format_id === r.formatId).map(toLine),
       })),
     };
   }
 
-  /** Резчик берёт свободный рулон бумаги. Один рулон — у одного резчика (раздел 4.1). */
-  async takeRoll(ctx: AuthContext, unitId: string, ip: string | null): Promise<void> {
+  /**
+   * Резчик берёт свободный рулон бумаги для выбранных заказов «Передан в цех» того же формата (З6-3).
+   * Один рулон — у одного резчика (раздел 4.1). Вес до резки запоминается для расчёта расхода (З6-2).
+   */
+  async takeRoll(ctx: AuthContext, unitId: string, lineIds: string[], ip: string | null): Promise<void> {
     if (!UUID.test(unitId)) throw Errors.notFound();
+    const ids = [...new Set(lineIds)];
+    if (ids.some((x) => !UUID.test(x))) throw Errors.badRequest('Неверный заказ');
     await this.db.transaction(async (tx) => {
       const u = await this.lockUnit(tx, unitId);
       if (u.category !== 'roll_paper') throw Errors.badRequest('Резать можно только рулонную бумагу');
       if (u.state === 'cutting' && u.cutter_id === ctx.user.id) return; // повторное нажатие
       if (u.state !== 'free') throw stockConflict('Рулон уже занят: в резерве или у другого резчика');
-      await this.move(tx, ctx, { id: u.id, current: kgToTenths(u.current) }, 'cut_take', kgToTenths(u.current), {
+      if (!ids.length) throw Errors.badRequest('Выберите заказ, для которого берёте рулон');
+      const { rows: lines } = await tx.execute<{ id: string; number: string }>(sql`
+        select l.id, o.number from order_lines l join orders o on o.id = l.order_id
+         where l.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})
+           and l.kind = 'sheets' and l.state = 'open' and o.status in ('in_workshop', 'ready')
+           and l.actual_kg is null and l.product_id = ${u.product_id} and l.format_id = ${u.format_id}`);
+      if (lines.length !== ids.length) throw stockConflict('Заказ уже не ждёт резки этого формата. Обновите экран.');
+      const before = kgToTenths(u.current);
+      await this.move(tx, ctx, { id: u.id, current: before }, 'cut_take', before, {
         state: 'cutting',
         cutterId: ctx.user.id,
         takenAt: new Date(),
       });
-      await this.audit.write(tx, { actorId: ctx.user.id, action: 'stock.roll_taken', objectType: 'unit', objectId: u.id, newValues: { number: u.number, kg: kg(u.current) }, ip });
+      const { rows: cut } = await tx.execute<{ id: string }>(sql`
+        insert into roll_cuts (unit_id, cutter_id, before_kg) values (${u.id}, ${ctx.user.id}, ${tenthsToKg(before)}) returning id`);
+      for (const l of lines) {
+        await tx.execute(sql`insert into roll_cut_lines (cut_id, line_id) values (${cut[0]!.id}, ${l.id})`);
+      }
+      // История заказов: резчик взял рулон (З6-3).
+      await tx.execute(sql`
+        insert into order_events (order_id, by_id, type, data)
+        select distinct l.order_id, ${ctx.user.id}::uuid, 'cut_taken', jsonb_build_object('unit', ${u.number}::text, 'kg', ${kg(u.current)}::text)
+          from order_lines l where l.id in (${sql.join(lines.map((l) => sql`${l.id}::uuid`), sql`, `)})`);
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'stock.roll_taken',
+        objectType: 'unit',
+        objectId: u.id,
+        newValues: { number: u.number, kg: kg(u.current), orders: lines.map((l) => l.number) },
+        ip,
+      });
     });
   }
 
-  /** Резчик вводит остаток (У-2, №116): вес рулона = остаток, тот же номер; 0 — рулон закрыт. */
-  async returnRemainder(ctx: AuthContext, unitId: string, remainderTenths: number, ip: string | null): Promise<void> {
+  /**
+   * Резчик вводит остаток (У-2, №116, З6-2): вес рулона = остаток, тот же номер; 0 — рулон закрыт.
+   * Расход = вес до резки − остаток. Он закрывает резерв заказов, для которых взят рулон (З6-3);
+   * расход сверх их резерва уменьшает только рулон (З6-4). Без дополнительного подтверждения.
+   */
+  async returnRemainder(ctx: AuthContext, unitId: string, remainderTenths: number, ip: string | null): Promise<{ usedKg: string; extraKg: string }> {
     if (!UUID.test(unitId)) throw Errors.notFound();
-    await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       const u = await this.lockUnit(tx, unitId);
       if (u.state !== 'cutting' || u.cutter_id !== ctx.user.id) throw stockConflict('Этот рулон не у вас в работе');
       const current = kgToTenths(u.current);
       if (remainderTenths > current) {
         throw new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', 'Остаток больше веса рулона', { fields: { remainderKg: tenthsToKg(current) } });
       }
+      const { rows: cut } = await tx.execute<{ id: string; before_kg: string }>(sql`
+        select id, before_kg from roll_cuts where unit_id = ${u.id} and returned_at is null for update`);
       await this.move(tx, ctx, { id: u.id, current }, 'cut_return', remainderTenths, {
         state: remainderTenths > 0 ? 'free' : 'used_up',
       });
+      let used = current - remainderTenths;
+      let extra = used;
+      const orders: Array<{ number: string; shareKg: string }> = [];
+      if (cut[0]) {
+        used = kgToTenths(cut[0].before_kg) - remainderTenths;
+        // Сколько каждой позиции ещё нужно бумаги: её резерв сейчас (под замком группы).
+        const { rows: links } = await tx.execute<{ line_id: string; number: string; need: string | null; res_status: string | null }>(sql`
+          select cl.line_id, o.number, r.weight_kg as need, r.status as res_status
+            from roll_cut_lines cl join order_lines l on l.id = cl.line_id join orders o on o.id = l.order_id
+            left join reservations r on r.id = l.reservation_id
+           where cl.cut_id = ${cut[0].id} order by o.created_at, l.position`);
+        const needs = links.map((l) => (l.res_status === 'active' && l.need ? kgToTenths(l.need) : 0));
+        const a = allocateConsumption(used, needs);
+        extra = a.extra;
+        for (const [i, l] of links.entries()) {
+          await tx.execute(sql`update roll_cut_lines set share_kg = ${tenthsToKg(a.shares[i]!)} where cut_id = ${cut[0].id} and line_id = ${l.line_id}`);
+          orders.push({ number: l.number, shareKg: tenthsToKg(a.shares[i]!) });
+          // История заказа: расход рулона и доля этого заказа (З6-2).
+          await tx.execute(sql`
+            insert into order_events (order_id, by_id, type, data)
+            select l.order_id, ${ctx.user.id}::uuid, 'cut_returned', ${JSON.stringify({ unit: u.number, before: cut[0].before_kg, remainder: tenthsToKg(remainderTenths), used: tenthsToKg(used), share: tenthsToKg(a.shares[i]!) })}::jsonb
+              from order_lines l where l.id = ${l.line_id}`);
+        }
+        await tx.execute(sql`
+          update roll_cuts set remainder_kg = ${tenthsToKg(remainderTenths)}, used_kg = ${tenthsToKg(used)},
+                 extra_kg = ${tenthsToKg(extra)}, returned_at = now() where id = ${cut[0].id}`);
+        await this.recomputeLineHolds(tx, ctx, links.map((l) => l.line_id));
+      }
       await this.audit.write(tx, {
         actorId: ctx.user.id,
         action: 'stock.roll_returned',
         objectType: 'unit',
         objectId: u.id,
-        newValues: { number: u.number, before: tenthsToKg(current), remainder: tenthsToKg(remainderTenths), used: tenthsToKg(current - remainderTenths) },
+        newValues: { number: u.number, before: tenthsToKg(current), remainder: tenthsToKg(remainderTenths), used: tenthsToKg(used), extra: tenthsToKg(extra), orders },
         ip,
       });
+      return { usedKg: tenthsToKg(used), extraKg: tenthsToKg(extra) };
     });
   }
 
@@ -560,45 +664,81 @@ export class StockService {
     input: { unitIds: string[]; expiresAt: Date; orderRef: string | null; note: string | null; idempotencyKey: string | null },
     ip: string | null,
   ): Promise<string> {
-    const ids = [...new Set(input.unitIds)].sort();
-    if (!ids.length || ids.some((x) => !UUID.test(x))) throw Errors.badRequest('Не выбраны рулоны');
     return this.db.transaction(async (tx) => {
       if (input.idempotencyKey) {
         const { rows } = await tx.execute<{ id: string }>(sql`select id from reservations where idempotency_key = ${input.idempotencyKey}`);
         if (rows[0]) return rows[0].id;
       }
-      const { rows: groups } = await tx.execute<{ product_id: string; format_id: string }>(sql`
-        select distinct product_id, format_id from stock_units where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
-      if (groups.length !== 1) throw Errors.badRequest('В одном резерве — рулоны одного товара и формата');
-      const g = groups[0]!;
-      await this.lockGroup(tx, g.product_id, g.format_id);
-      const { rows: units } = await tx.execute<{ id: string; number: string; state: string; current: string }>(sql`
-        select id, number, state, current_weight_kg as current from stock_units
-         where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) order by number for update`);
-      if (units.length !== ids.length) throw Errors.notFound();
-      const busy = units.filter((u) => u.state !== 'free');
-      if (busy.length) throw stockConflict(`Рулон уже занят: ${busy.map((u) => u.number).join(', ')}`);
-      const t = await this.groupTotals(tx, g.product_id, g.format_id);
-      const taking = units.reduce((s, u) => s + kgToTenths(u.current), 0);
-      if (t.free + t.cutting - taking < t.weightReserved) throw notEnough(tenthsToKg(t.free + t.cutting - t.weightReserved));
-      const { rows: res } = await tx.execute<{ id: string }>(sql`
-        insert into reservations (kind, product_id, format_id, order_ref, note, expires_at, idempotency_key, created_by)
-        values ('units', ${g.product_id}, ${g.format_id}, ${input.orderRef}, ${input.note}, ${input.expiresAt}, ${input.idempotencyKey}, ${ctx.user.id})
-        returning id`);
-      const reservationId = res[0]!.id;
-      await tx.execute(sql`
-        update stock_units set state = 'reserved', reservation_id = ${reservationId}, updated_at = now()
-         where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
-      await this.audit.write(tx, {
-        actorId: ctx.user.id,
-        action: 'stock.reserved',
-        objectType: 'reservation',
-        objectId: reservationId,
-        newValues: { units: units.map((u) => u.number), kg: tenthsToKg(taking), expiresAt: input.expiresAt.toISOString(), orderRef: input.orderRef },
-        ip,
-      });
-      return reservationId;
+      return (await this.reserveUnitsIn(tx, ctx, { ...input, orderId: null }, ip)).id;
     });
+  }
+
+  /** Замки нескольких групп — всегда в одном порядке, чтобы операции не ждали друг друга по кругу. */
+  async lockGroups(tx: Tx, groups: Array<{ productId: string; formatId: string }>): Promise<void> {
+    const keys = [...new Set(groups.map((g) => `${g.productId}:${g.formatId}`))].sort();
+    for (const k of keys) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${k}, 0))`);
+  }
+
+  /**
+   * Резерв конкретных рулонов внутри транзакции заказа. Целый рулон продаётся, только если
+   * остаток группы покрывает резервы под листы (раздел 4.2) и нет нехватки (З6-4).
+   */
+  async reserveUnitsIn(
+    tx: Tx,
+    ctx: AuthContext,
+    input: { unitIds: string[]; expiresAt: Date | null; orderRef: string | null; orderId: string | null; note: string | null; idempotencyKey: string | null },
+    ip: string | null,
+  ): Promise<{ id: string; units: Array<{ id: string; number: string; current: string }> }> {
+    const ids = [...new Set(input.unitIds)].sort();
+    if (!ids.length || ids.some((x) => !UUID.test(x))) throw Errors.badRequest('Не выбраны рулоны');
+    const { rows: groups } = await tx.execute<{ product_id: string; format_id: string }>(sql`
+      select distinct product_id, format_id from stock_units where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+    if (groups.length !== 1) throw Errors.badRequest('В одном резерве — рулоны одного товара и формата');
+    const g = groups[0]!;
+    await this.lockGroup(tx, g.product_id, g.format_id);
+    const { rows: units } = await tx.execute<{ id: string; number: string; state: string; current: string }>(sql`
+      select id, number, state, current_weight_kg as current from stock_units
+       where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) order by number for update`);
+    if (units.length !== ids.length) throw Errors.notFound();
+    const busy = units.filter((u) => u.state !== 'free');
+    if (busy.length) throw stockConflict(`Рулон уже занят: ${busy.map((u) => u.number).join(', ')}`);
+    const t = await this.groupTotals(tx, g.product_id, g.format_id);
+    const taking = units.reduce((s, u) => s + kgToTenths(u.current), 0);
+    if (t.free + t.cutting - taking < t.weightReserved) throw notEnough(tenthsToKg(Math.max(t.free + t.cutting - t.weightReserved, 0)));
+    const { rows: res } = await tx.execute<{ id: string }>(sql`
+      insert into reservations (kind, product_id, format_id, order_ref, order_id, note, expires_at, idempotency_key, created_by)
+      values ('units', ${g.product_id}, ${g.format_id}, ${input.orderRef}, ${input.orderId}, ${input.note}, ${input.expiresAt}, ${input.idempotencyKey}, ${ctx.user.id})
+      returning id`);
+    const reservationId = res[0]!.id;
+    await tx.execute(sql`
+      update stock_units set state = 'reserved', reservation_id = ${reservationId}, updated_at = now()
+       where id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+    await this.audit.write(tx, {
+      actorId: ctx.user.id,
+      action: 'stock.reserved',
+      objectType: 'reservation',
+      objectId: reservationId,
+      newValues: { units: units.map((u) => u.number), kg: tenthsToKg(taking), expiresAt: input.expiresAt?.toISOString() ?? null, orderRef: input.orderRef },
+      ip,
+    });
+    return { id: reservationId, units };
+  }
+
+  /**
+   * Подбор рулонов программой (З6-5): count свободных рулонов группы, сначала самые давние
+   * по поступлению. Вызывается после замка группы.
+   */
+  async pickUnitsIn(tx: Tx, productId: string, formatId: string, count: number): Promise<string[]> {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      select u.id from stock_units u join receipts r on r.id = u.receipt_id
+       where u.product_id = ${productId} and u.format_id = ${formatId} and u.state = 'free'
+       order by r.decided_at, u.number limit ${count}`);
+    if (rows.length < count) {
+      const { rows: n } = await tx.execute<{ n: number }>(sql`
+        select count(*)::int as n from stock_units where product_id = ${productId} and format_id = ${formatId} and state = 'free'`);
+      throw new AppError(HttpStatus.CONFLICT, 'NOT_ENOUGH', `Свободно только ${n[0]!.n} шт.`, { fields: { availableCount: String(n[0]!.n) } });
+    }
+    return rows.map((r) => r.id);
   }
 
   /** Резерв веса под листы в группе «товар + формат» (раздел 4.2). */
@@ -607,30 +747,94 @@ export class StockService {
     input: { productId: string; formatId: string; weightTenths: number; expiresAt: Date; orderRef: string | null; note: string | null; idempotencyKey: string | null },
     ip: string | null,
   ): Promise<string> {
-    if (input.weightTenths <= 0) throw Errors.badRequest('Вес должен быть больше нуля');
     return this.db.transaction(async (tx) => {
       if (input.idempotencyKey) {
         const { rows } = await tx.execute<{ id: string }>(sql`select id from reservations where idempotency_key = ${input.idempotencyKey}`);
         if (rows[0]) return rows[0].id;
       }
-      await this.lockGroup(tx, input.productId, input.formatId);
-      const t = await this.groupTotals(tx, input.productId, input.formatId);
-      const available = t.free + t.cutting - t.weightReserved;
-      if (input.weightTenths > available) throw notEnough(tenthsToKg(Math.max(available, 0)));
-      const { rows } = await tx.execute<{ id: string }>(sql`
-        insert into reservations (kind, product_id, format_id, weight_kg, order_ref, note, expires_at, idempotency_key, created_by)
-        values ('weight', ${input.productId}, ${input.formatId}, ${tenthsToKg(input.weightTenths)}, ${input.orderRef}, ${input.note},
-                ${input.expiresAt}, ${input.idempotencyKey}, ${ctx.user.id}) returning id`);
-      await this.audit.write(tx, {
-        actorId: ctx.user.id,
-        action: 'stock.reserved',
-        objectType: 'reservation',
-        objectId: rows[0]!.id,
-        newValues: { kg: tenthsToKg(input.weightTenths), expiresAt: input.expiresAt.toISOString(), orderRef: input.orderRef },
-        ip,
-      });
-      return rows[0]!.id;
+      return this.reserveWeightIn(tx, ctx, { ...input, orderId: null }, ip);
     });
+  }
+
+  async reserveWeightIn(
+    tx: Tx,
+    ctx: AuthContext,
+    input: { productId: string; formatId: string; weightTenths: number; expiresAt: Date | null; orderRef: string | null; orderId: string | null; note: string | null; idempotencyKey: string | null },
+    ip: string | null,
+  ): Promise<string> {
+    if (input.weightTenths <= 0) throw Errors.badRequest('Вес должен быть больше нуля');
+    await this.lockGroup(tx, input.productId, input.formatId);
+    const t = await this.groupTotals(tx, input.productId, input.formatId);
+    const available = t.free + t.cutting - t.weightReserved;
+    if (input.weightTenths > available) throw notEnough(tenthsToKg(Math.max(available, 0)));
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      insert into reservations (kind, product_id, format_id, weight_kg, order_ref, order_id, note, expires_at, idempotency_key, created_by)
+      values ('weight', ${input.productId}, ${input.formatId}, ${tenthsToKg(input.weightTenths)}, ${input.orderRef}, ${input.orderId}, ${input.note},
+              ${input.expiresAt}, ${input.idempotencyKey}, ${ctx.user.id}) returning id`);
+    await this.audit.write(tx, {
+      actorId: ctx.user.id,
+      action: 'stock.reserved',
+      objectType: 'reservation',
+      objectId: rows[0]!.id,
+      newValues: { kg: tenthsToKg(input.weightTenths), expiresAt: input.expiresAt?.toISOString() ?? null, orderRef: input.orderRef },
+      ip,
+    });
+    return rows[0]!.id;
+  }
+
+  /** Снять резерв заказа при изменении или отмене: рулоны свободны (вызывается под замком группы). */
+  async releaseIn(tx: Tx, ctx: AuthContext, reservationId: string, reason: string): Promise<void> {
+    await tx.execute(sql`update stock_units set state = 'free', reservation_id = null, updated_at = now() where reservation_id = ${reservationId} and state = 'reserved'`);
+    await tx.execute(sql`
+      update reservations set status = 'cancelled', closed_at = now(), closed_by = ${ctx.user.id}, close_reason = ${reason}
+       where id = ${reservationId} and status = 'active'`);
+  }
+
+  /**
+   * Резерв позиции «листы на резку» (раздел «Как работает связь» в docs/14):
+   *  - до ввода фактического веса: теоретический вес − учтённый расход рулонов;
+   *  - после ввода веса, пока рулон позиции в резке: факт − учтённый расход (раздел 4.3 ТЗ);
+   *  - после ввода веса, когда все рулоны позиции возвращены: 0 — бумага уже списана с рулонов;
+   *  - позиция отменена: держится, пока её рулон в резке, затем снимается.
+   * Вызывается под замком группы позиции.
+   */
+  async recomputeLineHolds(tx: Tx, ctx: AuthContext, lineIds: string[]): Promise<void> {
+    if (!lineIds.length) return;
+    const { rows } = await tx.execute<{
+      id: string;
+      state: string;
+      theoretical_kg: string;
+      actual_kg: string | null;
+      reservation_id: string;
+      res_status: string;
+      covered: string;
+      open_cuts: number;
+      cuts: number;
+    }>(sql`
+      select l.id, l.state, l.theoretical_kg, l.actual_kg, l.reservation_id, r.status as res_status,
+             coalesce((select sum(cl.share_kg) from roll_cut_lines cl where cl.line_id = l.id and cl.share_kg is not null), 0) as covered,
+             (select count(*)::int from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id where cl.line_id = l.id and c.returned_at is null) as open_cuts,
+             (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts
+        from order_lines l join reservations r on r.id = l.reservation_id
+       where l.id in (${sql.join(lineIds.map((i) => sql`${i}::uuid`), sql`, `)}) and l.kind = 'sheets'
+       for update of r`);
+    for (const l of rows) {
+      if (l.res_status !== 'active') continue;
+      const base = l.actual_kg !== null ? kgToTenths(l.actual_kg) : reserveTenths(l.theoretical_kg);
+      const left = Math.max(0, base - kgToTenths(l.covered));
+      const gone = l.state === 'cancelled' || l.state === 'replaced';
+      if (gone && l.open_cuts === 0) {
+        await tx.execute(sql`
+          update reservations set status = 'cancelled', closed_at = now(), closed_by = ${ctx.user.id},
+                 close_reason = coalesce(close_reason, 'Позиция отменена') where id = ${l.reservation_id}`);
+      } else if (!gone && l.actual_kg !== null && l.cuts > 0 && l.open_cuts === 0) {
+        await tx.execute(sql`
+          update reservations set weight_kg = 0, status = 'done', closed_at = now(), closed_by = ${ctx.user.id}
+           where id = ${l.reservation_id}`);
+      } else {
+        await tx.execute(sql`update reservations set weight_kg = ${tenthsToKg(left)} where id = ${l.reservation_id}`);
+      }
+    }
   }
 
   private async lockReservation(tx: Tx, id: string) {
@@ -638,8 +842,8 @@ export class StockService {
     const { rows: g } = await tx.execute<{ product_id: string; format_id: string }>(sql`select product_id, format_id from reservations where id = ${id}`);
     if (!g[0]) throw Errors.notFound();
     await this.lockGroup(tx, g[0].product_id, g[0].format_id);
-    const { rows } = await tx.execute<{ id: string; kind: string; status: string; weight_kg: string | null }>(sql`
-      select id, kind, status, weight_kg from reservations where id = ${id} for update`);
+    const { rows } = await tx.execute<{ id: string; kind: string; status: string; weight_kg: string | null; order_id: string | null; expires_at: Date | null }>(sql`
+      select id, kind, status, weight_kg, order_id, expires_at from reservations where id = ${id} for update`);
     return rows[0]!;
   }
 
@@ -648,6 +852,12 @@ export class StockService {
     await this.db.transaction(async (tx) => {
       const r = await this.lockReservation(tx, id);
       if (r.status !== 'active') throw stockConflict('Резерв уже закрыт');
+      if (r.expires_at === null) throw Errors.badRequest('Заказ в цеху: резерв действует без срока (З6-6)');
+      // Резервы одного заказа продлеваются вместе (З6-1).
+      if (r.order_id) {
+        await tx.execute(sql`update reservations set expires_at = ${expiresAt} where order_id = ${r.order_id} and status = 'active' and expires_at is not null`);
+        await tx.execute(sql`insert into order_events (order_id, by_id, type, data) values (${r.order_id}, ${ctx.user.id}, 'extended', ${JSON.stringify({ until: expiresAt.toISOString() })}::jsonb)`);
+      }
       await tx.execute(sql`update reservations set expires_at = ${expiresAt} where id = ${id}`);
       await this.audit.write(tx, { actorId: ctx.user.id, action: 'stock.reservation_extended', objectType: 'reservation', objectId: id, newValues: { expiresAt: expiresAt.toISOString() }, ip });
     });
@@ -658,6 +868,8 @@ export class StockService {
     await this.db.transaction(async (tx) => {
       const r = await this.lockReservation(tx, id);
       if (r.status !== 'active') throw stockConflict('Резерв уже закрыт');
+      // Резерв заказа без заказа не бывает (О-1): его снимает отмена заказа.
+      if (r.order_id) throw Errors.badRequest('Резерв заказа снимается отменой заказа');
       await tx.execute(sql`update stock_units set state = 'free', reservation_id = null, updated_at = now() where reservation_id = ${id} and state = 'reserved'`);
       await tx.execute(sql`update reservations set status = 'cancelled', closed_at = now(), closed_by = ${ctx.user.id}, close_reason = ${reason} where id = ${id}`);
       await this.audit.write(tx, { actorId: ctx.user.id, action: 'stock.reservation_cancelled', objectType: 'reservation', objectId: id, reason, ip });
@@ -672,6 +884,7 @@ export class StockService {
     await this.db.transaction(async (tx) => {
       const r = await this.lockReservation(tx, id);
       if (r.status !== 'active') throw stockConflict('Резерв уже выдан или отменён');
+      if (r.order_id) throw Errors.badRequest('Заказ выдаётся целиком или частями в разделе «Выдача заказов»');
       if (r.kind !== 'units') throw Errors.badRequest('Резерв под листы выдаётся после резки (шаг «Заказы»)');
       const { rows: units } = await tx.execute<{ id: string; number: string; current: string }>(sql`
         select id, number, current_weight_kg as current from stock_units where reservation_id = ${id} order by number for update`);
@@ -690,6 +903,21 @@ export class StockService {
     });
   }
 
+  /** Выдача рулонов резерва заказа внутри транзакции заказа (рулоны списываются целиком). */
+  async issueIn(tx: Tx, ctx: AuthContext, reservationId: string): Promise<{ units: string[]; kg: string }> {
+    const r = await this.lockReservation(tx, reservationId);
+    if (r.status !== 'active' || r.kind !== 'units') throw stockConflict('Резерв уже выдан или отменён');
+    const { rows: units } = await tx.execute<{ id: string; number: string; current: string }>(sql`
+      select id, number, current_weight_kg as current from stock_units where reservation_id = ${reservationId} order by number for update`);
+    for (const u of units) {
+      await this.move(tx, ctx, { id: u.id, current: kgToTenths(u.current) }, 'issue', 0, { state: 'issued', reservationId });
+    }
+    await tx.execute(sql`update reservations set status = 'issued', closed_at = now(), closed_by = ${ctx.user.id} where id = ${reservationId}`);
+    const total = tenthsToKg(units.reduce((s, u) => s + kgToTenths(u.current), 0));
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'stock.issued', objectType: 'reservation', objectId: reservationId, newValues: { units: units.map((u) => u.number), kg: total } });
+    return { units: units.map((u) => u.number), kg: total };
+  }
+
   async reservations(ctx: AuthContext): Promise<ReservationView[]> {
     const { rows } = await this.pool.query(
       `select r.*, m.name as m_name, t.name as t_name, p.density_gsm, f.width_cm, f.length_cm, f.sheets_per_pack, c.full_name as created_name,
@@ -698,7 +926,7 @@ export class StockService {
          from reservations r join products p on p.id = r.product_id
          join manufacturers m on m.id = p.manufacturer_id join material_types t on t.id = p.type_id
          join product_formats f on f.id = r.format_id left join users c on c.id = r.created_by
-        where r.status = 'active' order by r.expires_at`,
+        where r.status = 'active' order by r.expires_at nulls last, r.created_at`,
     );
     return rows.map((r) => {
       const units = (r.units as Array<{ id: string; number: string; kg: number | string }>).map((u) => ({ id: u.id, number: u.number, weightKg: kg(String(u.kg))! }));
@@ -710,10 +938,11 @@ export class StockService {
         weightKg: r.kind === 'weight' ? kg(r.weight_kg)! : tenthsToKg(units.reduce((s, u) => s + kgToTenths(u.weightKg), 0)),
         units,
         orderRef: r.order_ref,
+        orderId: r.order_id,
         note: r.note,
         status: r.status,
-        expiresAt: r.expires_at.toISOString(),
-        expired: r.expires_at.getTime() < Date.now(),
+        expiresAt: r.expires_at?.toISOString() ?? null,
+        expired: r.expires_at !== null && r.expires_at.getTime() < Date.now(),
         createdAt: r.created_at.toISOString(),
         createdBy: r.created_name,
       };
@@ -775,9 +1004,12 @@ export class StockService {
         }
         const next = kgToTenths(c[0].new_kg);
         // Уменьшение не должно оставить резервы под листы без бумаги (отрицательный свободный остаток, №60).
+        // Увеличение разрешено всегда: оно только уменьшает нехватку (З6-4).
         const t = await this.groupTotals(tx, u.product_id, u.format_id);
         const before = u.state === 'free' ? kgToTenths(u.current) : 0;
-        if (t.free - before + next + t.cutting < t.weightReserved) throw notEnough(tenthsToKg(t.free + t.cutting - t.weightReserved));
+        if (next < before && t.free - before + next + t.cutting < t.weightReserved) {
+          throw notEnough(tenthsToKg(Math.max(t.free + t.cutting - t.weightReserved, 0)));
+        }
         await this.move(tx, ctx, { id: u.id, current: kgToTenths(u.current) }, 'correction', next, {
           state: next > 0 ? 'free' : 'used_up',
           correctionId: id,

@@ -1,0 +1,434 @@
+/* «Заказы» (экран 4) — по прототипу и DESIGN.md: паспорт заказа, дорожка статуса,
+   позиции с пунктирной линией расчёта, строка рулонов в режиме выбора. Линии вместо теней. */
+
+/* ---------- Дорожка статуса (Status Track) ---------- */
+.track {
+  display: grid;
+  gap: 5px;
+  min-width: 132px;
+}
+.track-bar {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
+.track-bar i {
+  height: 4px;
+  border-radius: var(--r-hair);
+  background: var(--rule-strong);
+  transition: background 0.18s;
+}
+.track-bar i.on {
+  background: var(--action);
+}
+.track-word {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.track.off .track-bar i {
+  background: var(--rule);
+}
+.track.off .track-word {
+  color: var(--ink-3);
+}
+.pass-line .track {
+  min-width: 180px;
+}
+
+/* ---------- Отметки ---------- */
+.badge.warn {
+  color: var(--warn);
+}
+.badge.urgent {
+  color: var(--action);
+}
+.badge svg.i {
+  width: 14px;
+  height: 14px;
+}
+.bad-text {
+  color: var(--bad);
+}
+.oflags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 2px;
+}
+.oflags:empty {
+  display: none;
+}
+
+/* ---------- Список ---------- */
+.orders-t td.otrack {
+  width: 1%;
+}
+.orders-t td.hm {
+  max-width: 220px;
+}
+.orders-t td.num {
+  white-space: nowrap;
+}
+
+/* ---------- Форма заказа ---------- */
+.order-form .form {
+  gap: 16px;
+}
+.client-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.client-pick b {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.client-list {
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+}
+.client-list:empty {
+  display: none;
+}
+.oline {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.oline-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 0;
+  float: left;
+  width: calc(100% - 96px);
+  font-size: 15px;
+}
+.oline-h + * {
+  clear: both;
+}
+.oline-x {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+.inp.short {
+  max-width: 220px;
+}
+.lbl-like {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.urgent-check {
+  align-self: center;
+}
+
+/* Линия расчёта — единственный пунктир в системе (DESIGN.md, Shapes). */
+.calc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--rule-strong);
+}
+.calc > div {
+  display: grid;
+  gap: 2px;
+}
+.calc > div > span {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.calc b {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.calc b .money {
+  font-weight: 600;
+}
+
+.note.info,
+.note.warn-note {
+  margin: 0;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.note.info {
+  background: var(--info-bg);
+  color: var(--ink);
+}
+.note.info svg.i {
+  color: var(--info);
+  flex: none;
+}
+.note.warn-note {
+  background: var(--warn-bg);
+  color: var(--ink);
+}
+.note.warn-note svg.i {
+  color: var(--warn);
+  flex: none;
+}
+
+/* Итог — во всю ширину, линия сверху; одна главная кнопка. */
+.tot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.tot .big {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.tot .big .unit {
+  font-size: 0.78em;
+  margin-left: 6px;
+}
+.tot b {
+  font-size: 18px;
+  font-weight: 600;
+}
+.tot .sp {
+  flex: 1 1 0;
+}
+
+/* Строка рулонов в режиме выбора: свободный отрезок кликабелен, выбранный — сплошной бордовый. */
+.rolls.pick .seg.picked {
+  background: var(--action);
+  border-color: var(--action);
+  color: #fff;
+  font-weight: 600;
+}
+.rolls.pick .seg:disabled {
+  cursor: default;
+}
+.rolls.pick .seg:disabled:hover {
+  border-color: var(--roll-reserve-edge);
+}
+.rolls.pick .seg.cut:disabled:hover {
+  border-color: var(--rule-strong);
+}
+
+/* ---------- Карточка заказа ---------- */
+.opass-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 8px 24px;
+}
+.opass .key {
+  display: grid;
+  gap: 2px;
+}
+.opass .key .vl {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.opass .key .unit {
+  font-size: 0.78em;
+  margin-left: 6px;
+}
+.olines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.oitem {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+.oitem:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.oitem-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.oitem-h > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.oitem-h b {
+  overflow-wrap: anywhere;
+}
+.ocalc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin: 0;
+}
+.ocalc div {
+  display: grid;
+  gap: 0;
+}
+.ocalc dt {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ocalc dd {
+  margin: 0;
+  font-weight: 500;
+}
+.cuts {
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.weigh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.weigh .fld {
+  flex: 0 1 220px;
+}
+.weigh-sum {
+  padding-bottom: 9px;
+}
+.weigh .err {
+  flex-basis: 100%;
+}
+
+/* ---------- Выдача складом ---------- */
+.issue-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.issue-lines > li {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.swap {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--layer);
+}
+
+/* ---------- Резчик: заказы ---------- */
+.cut-order {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cut-order .badge {
+  justify-self: start;
+}
+.cut-for {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.pick-legend {
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 0 6px;
+}
+
+@media (max-width: 1180px) {
+  .orders-t .hm {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .grid3 {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .grid3 > :last-child {
+    grid-column: 1 / -1;
+  }
+  .order-form .grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .inp.short {
+    max-width: none;
+  }
+  .oline {
+    padding: 12px 14px 14px;
+  }
+  .calc {
+    gap: 8px 20px;
+  }
+  .tot .sp {
+    display: none;
+  }
+  .tot .btn.primary {
+    flex: 1 1 100%;
+  }
+  /* Строка списка: номер и клиент слева, сумма справа, статус — ниже во всю ширину. */
+  .orders-t td.otrack {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+  .weigh .fld {
+    flex: 1 1 100%;
+  }
+}
+
+/* Единица после суммы — с отступом, мельче и светлее числа (The Tabular Rule). */
+.money .unit {
+  margin-left: 4px;
+}
+
+.order-wide {
+  max-width: 1040px;
+}
+.inp.lu input {
+  padding-right: 80px;
+}
+.order-form .seg-ctl button {
+  white-space: nowrap;
+}
+
+.order-form .seg-ctl {
+  justify-self: start;
+  align-self: start;
+  max-width: 100%;
+}
+
+.order-form .rolls {
+  width: 100%;
+}

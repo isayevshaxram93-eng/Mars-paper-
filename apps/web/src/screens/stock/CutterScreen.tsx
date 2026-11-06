@@ -1,4 +1,4 @@
-import { parseKg, type Me } from '@mars/shared';
+import { parseKg, type CutterOrderLine, type CutterView, type Me } from '@mars/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -8,8 +8,25 @@ import { Icon } from '../../icons';
 import { ErrorNote, LangSwitch } from '../../ui';
 import { fmtKg } from './StockTab';
 
-/** Ввод остатка (У-2, №116): вес рулона = остаток, тот же номер; 0 — рулон закрыт. */
-function RemainderForm({ roll }: { roll: { id: string; number: string; label: string; format: string; weightKg: string; takenAt: string } }) {
+/** Заказ в списке резчика: номер, клиент, размер листа и количество (срочные — отметкой). */
+function OrderLineText({ l }: { l: CutterOrderLine }) {
+  const { t } = useTranslation();
+  return (
+    <span className="cut-order">
+      <b>{l.orderNumber}</b>
+      {l.urgent && <span className="badge urgent"><i aria-hidden="true" />{t('orders.urgent')}</span>}
+      <span className="muted small">
+        {l.clientName} · {l.sheet} · {t('orders.sheetsN', { count: l.sheets, n: new Intl.NumberFormat('ru-RU').format(l.sheets) })}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Ввод остатка (У-2, №116, З6-2): вес рулона = остаток, тот же номер; 0 — рулон закрыт.
+ * Расход = вес до резки − остаток; склад обновляется сразу, без подтверждения.
+ */
+function RemainderForm({ roll, onSaved }: { roll: CutterView['mine'][number]; onSaved: (msg: string) => void }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const [rem, setRem] = useState('');
@@ -19,8 +36,9 @@ function RemainderForm({ roll }: { roll: { id: string; number: string; label: st
   const used = r !== null && !bad ? (issued - r) / 10 : null;
   const save = useMutation({
     mutationFn: () => api.returnRemainder(roll.id, rem.trim()),
-    onSuccess: async () => {
+    onSuccess: async (r) => {
       setRem('');
+      onSaved(t('cutter.saved', { number: roll.number, used: fmtKg(r.usedKg) }));
       await qc.invalidateQueries({ queryKey: ['cutter'] });
     },
   });
@@ -45,6 +63,14 @@ function RemainderForm({ roll }: { roll: { id: string; number: string; label: st
             <b>{fmtKg(roll.weightKg)}</b> {t('stock.kg')}
           </span>
         </div>
+        {roll.lines.length > 0 && (
+          <div className="cut-for">
+            <span className="lbl">{t('cutter.forOrders')}</span>
+            {roll.lines.map((l) => (
+              <OrderLineText key={l.lineId} l={l} />
+            ))}
+          </div>
+        )}
       </div>
       <div className="fld big-in">
         <label htmlFor={`rem-${roll.id}`}>{t('cutter.remainder')}</label>
@@ -91,10 +117,11 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
   const q = useQuery({ queryKey: ['cutter'], queryFn: ({ signal }) => api.cutter(signal) });
   const [group, setGroup] = useState('');
   const [pick, setPick] = useState('');
+  const [lines, setLines] = useState<string[]>([]);
   const groups = q.data?.groups ?? [];
   const g = groups.find((x) => `${x.productId}:${x.formatId}` === group) ?? groups[0];
   const take = useMutation({
-    mutationFn: () => api.takeRoll(pick),
+    mutationFn: () => api.takeRoll(pick, lines.filter((id) => g?.orders.some((o) => o.lineId === id))),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['cutter'] });
       onDone();
@@ -105,7 +132,7 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
   if (q.isSuccess && groups.length === 0) {
     return (
       <div className="cut-step">
-        <p className="muted">{t('cutter.noFree')}</p>
+        <p className="muted">{t('cutter.noOrders')}</p>
         <button type="button" className="btn quiet xl" onClick={onDone}>
           {t('common.back')}
         </button>
@@ -117,7 +144,7 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
       <div className="fld">
         <label htmlFor="cut-group">{t('cutter.which')}</label>
         <div className="inp">
-          <select id="cut-group" value={g ? `${g.productId}:${g.formatId}` : ''} onChange={(e) => { setGroup(e.target.value); setPick(''); }}>
+          <select id="cut-group" value={g ? `${g.productId}:${g.formatId}` : ''} onChange={(e) => { setGroup(e.target.value); setPick(''); setLines([]); }}>
             {groups.map((x) => (
               <option key={`${x.productId}:${x.formatId}`} value={`${x.productId}:${x.formatId}`}>
                 {x.label} · {x.format}
@@ -128,7 +155,23 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
       </div>
       {g && (
         <fieldset className="roll-card pick-list">
-          <legend className="sr-only">{t('cutter.which')}</legend>
+          <legend className="pick-legend">{t('cutter.forWhich')}</legend>
+          {g.orders.map((o) => (
+            <label key={o.lineId} className="roll-pick">
+              <input
+                type="checkbox"
+                checked={lines.includes(o.lineId)}
+                onChange={(e) => setLines((ls) => (e.target.checked ? [...ls, o.lineId] : ls.filter((x) => x !== o.lineId)))}
+              />
+              <OrderLineText l={o} />
+            </label>
+          ))}
+          <p className="muted small pick-note">{t('cutter.ordersNote')}</p>
+        </fieldset>
+      )}
+      {g && (
+        <fieldset className="roll-card pick-list">
+          <legend className="pick-legend">{t('cutter.whichRoll')}</legend>
           {g.units.map((u) => (
             <label key={u.id} className="roll-pick">
               <input type="radio" name="roll" checked={pick === u.id} onChange={() => setPick(u.id)} />
@@ -144,7 +187,7 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
         </fieldset>
       )}
       <ErrorNote error={take.error} />
-      <button type="button" className="btn primary xl" disabled={!picked || take.isPending} onClick={() => take.mutate()}>
+      <button type="button" className="btn primary xl" disabled={!picked || !lines.length || take.isPending} onClick={() => take.mutate()}>
         {picked ? t('cutter.takeN', { number: picked.number }) : t('cutter.take')}
       </button>
       <button type="button" className="btn quiet xl" onClick={onDone}>
@@ -162,6 +205,7 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ['cutter'], queryFn: ({ signal }) => api.cutter(signal), refetchInterval: 30_000 });
   const [taking, setTaking] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const mine = q.data?.mine ?? [];
   return (
     <div className="cutter">
@@ -181,11 +225,17 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
           <TakeRoll onDone={() => setTaking(false)} />
         ) : (
           <>
+            {saved && (
+              <p className="ok-note" role="status">
+                <Icon name="check" />
+                {saved}
+              </p>
+            )}
             {mine.map((r) => (
-              <RemainderForm key={r.id} roll={r} />
+              <RemainderForm key={r.id} roll={r} onSaved={setSaved} />
             ))}
             {q.isSuccess && mine.length === 0 && <p className="muted">{t('cutter.nothing')}</p>}
-            <button type="button" className={`btn xl${mine.length ? '' : ' primary'}`} onClick={() => setTaking(true)}>
+            <button type="button" className={`btn xl${mine.length ? '' : ' primary'}`} onClick={() => { setSaved(null); setTaking(true); }}>
               <Icon name="roll" />
               {mine.length ? t('cutter.takeMore') : t('cutter.take')}
             </button>

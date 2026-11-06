@@ -286,7 +286,7 @@ export function ClientsScreen({ me, panel, setPanel }: { me: Me; panel: ClientsP
           />
         )}
         {panel.kind === 'view' && (
-          <ClientCardView key={panel.id} id={panel.id} managers={mgrs} onBack={() => setPanel({ kind: 'none' })} onOpen={open} />
+          <ClientCardView key={panel.id} me={me} id={panel.id} managers={mgrs} onBack={() => setPanel({ kind: 'none' })} onOpen={open} />
         )}
         {panel.kind === 'none' && (
           <div className="stack">

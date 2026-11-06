@@ -1,0 +1,1012 @@
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import {
+  checkDiscount,
+  hasPermission,
+  kgToTenths,
+  managerFloor,
+  priceUnitOf,
+  reserveTenths,
+  sheetsWeightKg,
+  sumByCount,
+  sumByWeight,
+  tenthsToKg,
+  type ApprovalState,
+  type Category,
+  type LineKind,
+  type OrderEventView,
+  type OrderLineView,
+  type OrderRow,
+  type OrderStatus,
+  type OrdersAttention,
+  type OrderView,
+  type PriceTerms,
+} from '@mars/shared';
+import { sql } from 'drizzle-orm';
+import type { Pool } from 'pg';
+import { AuditService } from '../audit/audit.service';
+import type { AuthContext } from '../auth/auth.decorators';
+import { requireOrderAccess } from '../clients/client-access';
+import { AppError, Errors } from '../common/errors';
+import type { Database } from '../db/client';
+import { DB, PG_POOL } from '../db/db.tokens';
+import type { Tx } from '../db/db.types';
+import { StockService, notEnough } from '../stock/stock.service';
+
+const UUID = /^[0-9a-f-]{36}$/i;
+const DAY = 86_400_000;
+
+export interface LineInput {
+  /** Позиция существующего заказа (при изменении): цена из заказа сохраняется (№94). */
+  id: string | null;
+  kind: LineKind;
+  productId: string;
+  formatId: string;
+  /** Рулоны и пачки: конкретные (выбрал менеджер) или количество (подбирает программа, З6-5). */
+  unitIds: string[] | null;
+  count: number | null;
+  sheetWidthCm: string | null;
+  sheetLengthCm: string | null;
+  sheets: number | null;
+  /** Скидка, сум за единицу (№93). */
+  discount: number;
+}
+
+export interface OrderInput {
+  clientId: string;
+  urgent: boolean;
+  note: string | null;
+  reserveDays: number;
+  idempotencyKey: string | null;
+  lines: LineInput[];
+}
+
+export interface OrderUpdate {
+  version: number;
+  urgent: boolean;
+  note: string | null;
+  reserveDays: number;
+  lines: LineInput[];
+}
+
+interface Prepared extends LineInput {
+  category: Category;
+  terms: PriceTerms;
+  theoreticalKg: string | null;
+  label: string;
+}
+
+const orderConflict = (message = 'Заказ уже изменил другой сотрудник. Обновите экран.') => new AppError(HttpStatus.CONFLICT, 'CONFLICT', message);
+
+const UNITS = { ru: { gsm: 'г/м²', cm: 'см', sheets: 'л.' }, 'uz-Latn': { gsm: 'g/m²', cm: 'sm', sheets: 'var.' } } as const;
+type Loc = keyof typeof UNITS;
+const label = (r: { m_name: string; t_name: string; density_gsm: number | null }, loc: Loc) =>
+  [r.m_name, r.t_name, r.density_gsm ? `${r.density_gsm} ${UNITS[loc].gsm}` : null].filter(Boolean).join(' ');
+const fmt = (r: { width_cm: string; length_cm: string | null; sheets_per_pack: number | null }, loc: Loc) =>
+  r.length_cm
+    ? `${Number(r.width_cm)}×${Number(r.length_cm)} ${UNITS[loc].cm}, ${r.sheets_per_pack} ${UNITS[loc].sheets}`
+    : `${Number(r.width_cm)} ${UNITS[loc].cm}`;
+const kg = (v: string | number | null | undefined): string | null => (v == null ? null : tenthsToKg(kgToTenths(String(v))));
+/** Число из numeric(…,1) или (…,3) без лишних нулей: «62.0» → «62». */
+const num = (v: string | null) => (v == null ? null : String(Number(v)));
+
+const ACTIVE: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issued'];
+
+/**
+ * Заказы (ТЗ 1.1, разделы 3.4, 4, 7; решения З6-1…З6-6). Каждое изменение — одна транзакция.
+ * Порядок блокировок: строка заказа → группы «товар + формат» (по порядку) → рулоны. Складские
+ * операции строку заказа не блокируют, поэтому взаимных ожиданий нет.
+ */
+@Injectable()
+export class OrdersService {
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly audit: AuditService,
+    private readonly stock: StockService,
+  ) {}
+
+  private all(ctx: AuthContext) {
+    return hasPermission(ctx.user, 'orders.all');
+  }
+  /** Цена ниже порога без запроса — только у тех, кто управляет ценами (Ц4-1, №57). */
+  private approvesPrices(ctx: AuthContext) {
+    return hasPermission(ctx.user, 'approvals.decide');
+  }
+
+  /** Свой заказ: оформил сам или клиент закреплён за ним (раздел 8: «Заказ — свои»). */
+  private async ownCheck(ctx: AuthContext, order: { manager_id: string; client_id: string }): Promise<boolean> {
+    if (this.all(ctx)) return true;
+    if (!hasPermission(ctx.user, 'orders.own')) return false;
+    if (order.manager_id === ctx.user.id) return true;
+    const { rows } = await this.pool.query(`select 1 from clients where id = $1 and responsible_manager_id = $2`, [order.client_id, ctx.user.id]);
+    return rows.length > 0;
+  }
+
+  private async event(tx: Tx, ctx: AuthContext, orderId: string, type: string, data: Record<string, unknown> = {}) {
+    await tx.execute(sql`insert into order_events (order_id, by_id, type, data) values (${orderId}, ${ctx.user.id}, ${type}, ${JSON.stringify(data)}::jsonb)`);
+  }
+
+  private async nextNumber(tx: Tx): Promise<string> {
+    const { rows } = await tx.execute<{ v: number }>(sql`
+      insert into document_sequences (prefix, next_value) values ('Z', 2)
+      on conflict (prefix) do update set next_value = document_sequences.next_value + 1
+      returning next_value - 1 as v`);
+    return `Z-${String(rows[0]!.v).padStart(6, '0')}`;
+  }
+
+  // ---------- Подготовка позиций ----------
+
+  /** Проверка позиций по каталогу и текущие цены (или цены из заказа при изменении, №94). */
+  private async prepare(lines: LineInput[], previous: Map<string, { product_id: string; format_id: string; kind: string; base_price: number; max_discount: number; min_price: number | null }>): Promise<Prepared[]> {
+    if (!lines.length) throw Errors.badRequest('Добавьте хотя бы одну позицию');
+    const out: Prepared[] = [];
+    for (const l of lines) {
+      if (!UUID.test(l.productId) || !UUID.test(l.formatId)) throw Errors.badRequest('Неверный товар');
+      const { rows } = await this.pool.query(
+        `select p.category, p.density_gsm, p.active as p_active, f.active as f_active, f.width_cm, f.length_cm, f.sheets_per_pack,
+                m.name as m_name, t.name as t_name
+           from products p join product_formats f on f.product_id = p.id
+           join manufacturers m on m.id = p.manufacturer_id join material_types t on t.id = p.type_id
+          where p.id = $1 and f.id = $2`,
+        [l.productId, l.formatId],
+      );
+      const p = rows[0];
+      if (!p) throw Errors.badRequest('Товар или формат не найден в каталоге');
+      const category = p.category as Category;
+      const allowed: Record<Category, LineKind[]> = { roll_paper: ['rolls', 'sheets'], laminate: ['rolls'], china_sheets: ['packs'] };
+      if (!allowed[category].includes(l.kind)) throw Errors.badRequest('Этот товар так не продаётся');
+      const prev = l.id ? previous.get(l.id) : undefined;
+      const keep = prev && prev.product_id === l.productId && prev.format_id === l.formatId && prev.kind === l.kind;
+      if (!keep && (!p.p_active || !p.f_active)) throw Errors.badRequest('Товар или формат снят с продажи');
+      let terms: PriceTerms;
+      if (keep) {
+        terms = { basePrice: Number(prev.base_price), maxDiscount: Number(prev.max_discount), minPrice: prev.min_price === null ? null : Number(prev.min_price), minQtyForDiscount: null };
+        const { rows: q } = await this.pool.query(
+          `select min_qty_for_discount from price_entries where product_id = $1 and format_id is not distinct from $2 order by id desc limit 1`,
+          [l.productId, category === 'china_sheets' ? l.formatId : null],
+        );
+        terms.minQtyForDiscount = q[0]?.min_qty_for_discount ?? null;
+      } else {
+        const { rows: pr } = await this.pool.query(
+          `select base_price, max_discount, min_price, min_qty_for_discount from price_entries
+            where product_id = $1 and format_id is not distinct from $2 order by id desc limit 1`,
+          [l.productId, category === 'china_sheets' ? l.formatId : null],
+        );
+        if (!pr[0]) throw Errors.badRequest('У товара нет цены. Цену задаёт главный менеджер');
+        terms = {
+          basePrice: Number(pr[0].base_price),
+          maxDiscount: Number(pr[0].max_discount),
+          minPrice: pr[0].min_price === null ? null : Number(pr[0].min_price),
+          minQtyForDiscount: pr[0].min_qty_for_discount,
+        };
+      }
+      if (l.discount >= terms.basePrice) throw Errors.badRequest('Скидка должна быть меньше цены');
+      let theoreticalKg: string | null = null;
+      if (l.kind === 'sheets') {
+        if (!l.sheetWidthCm || !l.sheetLengthCm || !l.sheets) throw Errors.badRequest('Укажите размер листа и количество');
+        if (!p.density_gsm) throw Errors.badRequest('У бумаги не указана плотность');
+        // Лист должен помещаться в ширину рулона (одна из сторон не больше ширины).
+        if (Math.min(Number(l.sheetWidthCm), Number(l.sheetLengthCm)) > Number(p.width_cm)) {
+          throw new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', 'Лист шире рулона', { fields: { widthCm: String(Number(p.width_cm)) } });
+        }
+        theoreticalKg = sheetsWeightKg(l.sheetWidthCm, l.sheetLengthCm, p.density_gsm, l.sheets);
+        if (reserveTenths(theoreticalKg) <= 0) throw Errors.badRequest('Слишком маленький вес');
+      } else if (!(l.unitIds?.length || (l.count && l.count > 0))) {
+        throw Errors.badRequest('Выберите рулоны или укажите количество');
+      }
+      out.push({ ...l, category, terms, theoreticalKg, label: label(p, 'ru') });
+    }
+    return out;
+  }
+
+  /** Резервы и суммы позиций внутри транзакции (О-1): бумага закрепляется в момент сохранения. */
+  private async placeLines(
+    tx: Tx,
+    ctx: AuthContext,
+    order: { id: string; number: string },
+    lines: Prepared[],
+    expiresAt: Date | null,
+    startPosition: number,
+    approved: Set<string>,
+    ip: string | null,
+  ): Promise<{ total: number; needsApproval: boolean; keptApproval: boolean; summary: Array<Record<string, unknown>> }> {
+    let total = 0;
+    let needsApproval = false;
+    let keptApproval = false;
+    const summary: Array<Record<string, unknown>> = [];
+    for (const [i, l] of lines.entries()) {
+      let reservationId: string;
+      let qty: string;
+      let sum: number;
+      let unitCount: number | null = null;
+      if (l.kind === 'sheets') {
+        reservationId = await this.stock.reserveWeightIn(
+          tx,
+          ctx,
+          { productId: l.productId, formatId: l.formatId, weightTenths: reserveTenths(l.theoreticalKg!), expiresAt, orderRef: order.number, orderId: order.id, note: null, idempotencyKey: null },
+          ip,
+        );
+        qty = tenthsToKg(reserveTenths(l.theoreticalKg!));
+        sum = sumByWeight(l.theoreticalKg!, l.terms.basePrice - l.discount);
+      } else {
+        await this.stock.lockGroups(tx, [l]);
+        const ids = l.unitIds?.length ? l.unitIds : await this.stock.pickUnitsIn(tx, l.productId, l.formatId, l.count!);
+        const { rows: g } = await tx.execute<{ n: number }>(sql`
+          select count(*)::int as n from stock_units where id in (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)})
+             and (product_id <> ${l.productId} or format_id <> ${l.formatId})`);
+        if (g[0]!.n > 0) throw Errors.badRequest('Рулоны не из этого товара и формата');
+        const r = await this.stock.reserveUnitsIn(tx, ctx, { unitIds: ids, expiresAt, orderRef: order.number, orderId: order.id, note: null, idempotencyKey: null }, ip);
+        reservationId = r.id;
+        unitCount = r.units.length;
+        const w = r.units.reduce((s, u) => s + kgToTenths(u.current), 0);
+        qty = l.kind === 'packs' ? String(unitCount) : tenthsToKg(w);
+        sum = l.kind === 'packs' ? sumByCount(unitCount, l.terms.basePrice - l.discount) : sumByWeight(tenthsToKg(w), l.terms.basePrice - l.discount);
+      }
+      const check = checkDiscount(l.terms, l.discount, qty);
+      const kept = check.needsApproval && approved.has(`${l.id}:${l.discount}`);
+      keptApproval ||= kept;
+      needsApproval ||= check.needsApproval && !this.approvesPrices(ctx) && !kept;
+      const { rows } = await tx.execute<{ id: string }>(sql`
+        insert into order_lines (order_id, position, kind, product_id, format_id, pick, unit_count, sheet_width_cm, sheet_length_cm, sheets,
+                                 theoretical_kg, base_price, max_discount, min_price, discount, price, floor, needs_approval, sum, reservation_id)
+        values (${order.id}, ${startPosition + i}, ${l.kind}, ${l.productId}, ${l.formatId},
+                ${l.kind === 'sheets' ? null : l.unitIds?.length ? 'manual' : 'auto'}, ${unitCount},
+                ${l.sheetWidthCm}, ${l.sheetLengthCm}, ${l.sheets}, ${l.theoreticalKg},
+                ${l.terms.basePrice}, ${l.terms.maxDiscount}, ${l.terms.minPrice}, ${l.discount}, ${l.terms.basePrice - l.discount},
+                ${check.floor}, ${check.needsApproval}, ${sum}, ${reservationId}) returning id`);
+      total += sum;
+      summary.push({ line: rows[0]!.id, kind: l.kind, item: l.label, qty, price: l.terms.basePrice - l.discount, sum });
+    }
+    return { total, needsApproval, keptApproval, summary };
+  }
+
+  // ---------- Оформление ----------
+
+  async create(ctx: AuthContext, input: OrderInput, ip: string | null): Promise<string> {
+    if (input.idempotencyKey) {
+      const { rows } = await this.pool.query(`select id from orders where idempotency_key = $1`, [input.idempotencyKey]);
+      if (rows[0]) return rows[0].id; // повторное нажатие (T-32)
+    }
+    const access = await requireOrderAccess(this.pool, ctx, input.clientId);
+    const { rows: c } = await this.pool.query(`select status from clients where id = $1`, [input.clientId]);
+    if (c[0]?.status !== 'active') throw Errors.badRequest('Заказ оформляется только для подтверждённого клиента');
+    const lines = await this.prepare(input.lines, new Map());
+    try {
+      return await this.db.transaction(async (tx) => {
+        // К3-2: разовое разрешение гасится вместе с созданием заказа.
+        if (access.source === 'one_time') {
+          const { rows } = await tx.execute(sql`
+            update client_access_grants set used_at = now()
+             where id = (select id from client_access_grants where manager_id = ${ctx.user.id} and client_id = ${input.clientId}
+                           and one_time and used_at is null and revoked_at is null order by created_at limit 1 for update)
+            returning id`);
+          if (!rows.length) throw orderConflict('Разовое разрешение уже использовано');
+        }
+        await this.stock.lockGroups(tx, lines);
+        const number = await this.nextNumber(tx);
+        const expiresAt = new Date(Date.now() + input.reserveDays * DAY);
+        const { rows } = await tx.execute<{ id: string }>(sql`
+          insert into orders (number, client_id, manager_id, urgent, note, reserve_days, idempotency_key, created_by)
+          values (${number}, ${input.clientId}, ${ctx.user.id}, ${input.urgent}, ${input.note}, ${input.reserveDays}, ${input.idempotencyKey}, ${ctx.user.id})
+          returning id`);
+        const order = { id: rows[0]!.id, number };
+        const placed = await this.placeLines(tx, ctx, order, lines, expiresAt, 1, new Set(), ip);
+        const approval: ApprovalState = placed.needsApproval ? 'pending' : 'none';
+        const status: OrderStatus = !placed.needsApproval && !lines.some((l) => l.kind === 'sheets') ? 'ready' : 'placed';
+        await tx.execute(sql`update orders set total = ${placed.total}, approval = ${approval}, status = ${status} where id = ${order.id}`);
+        if (placed.needsApproval) {
+          await tx.execute(sql`insert into order_requests (order_id, kind, requested_by) values (${order.id}, 'price', ${ctx.user.id})`);
+        }
+        await this.event(tx, ctx, order.id, 'created', { total: placed.total, lines: placed.summary, reserveUntil: expiresAt.toISOString(), approval });
+        await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.created', objectType: 'order', objectId: order.id, newValues: { number, total: placed.total, approval }, ip });
+        return order.id;
+      });
+    } catch (err) {
+      const e = err as { code?: string; cause?: { code?: string } };
+      if ((e?.code === '23505' || e?.cause?.code === '23505') && input.idempotencyKey) {
+        const { rows } = await this.pool.query(`select id from orders where idempotency_key = $1`, [input.idempotencyKey]);
+        if (rows[0]) return rows[0].id;
+      }
+      throw err;
+    }
+  }
+
+  /** Строка заказа под замком; проверка «свой заказ». */
+  private async lockOrder(tx: Tx, ctx: AuthContext, id: string) {
+    if (!UUID.test(id)) throw Errors.notFound();
+    const { rows } = await tx.execute<{
+      id: string;
+      number: string;
+      status: OrderStatus;
+      approval: ApprovalState;
+      manager_id: string;
+      client_id: string;
+      version: number;
+      reserve_days: number;
+      total: number;
+      workshop_at: Date | null;
+    }>(sql`select id, number, status, approval, manager_id, client_id, version, reserve_days, total, workshop_at from orders where id = ${id} for update`);
+    const o = rows[0];
+    if (!o) throw Errors.notFound();
+    if (!(await this.ownCheck(ctx, o))) throw Errors.notFound();
+    return o;
+  }
+
+  private async linesOf(tx: Tx, orderId: string) {
+    const { rows } = await tx.execute<{
+      id: string;
+      kind: LineKind;
+      product_id: string;
+      format_id: string;
+      state: string;
+      reservation_id: string;
+      base_price: number;
+      max_discount: number;
+      min_price: number | null;
+      discount: number;
+      needs_approval: boolean;
+      actual_kg: string | null;
+      theoretical_kg: string | null;
+      price: number;
+      sum: number;
+    }>(sql`select * from order_lines where order_id = ${orderId} and state in ('open', 'issued') order by position`);
+    return rows;
+  }
+
+  // ---------- Изменение и отмена ----------
+
+  /**
+   * Изменение до передачи в цех и до выдачи (№134–136). Позиции заменяются в одной транзакции:
+   * старые резервы снимаются, новые создаются; цены сохранённых позиций не меняются (№94).
+   */
+  async update(ctx: AuthContext, id: string, input: OrderUpdate, ip: string | null): Promise<void> {
+    if (!UUID.test(id)) throw Errors.notFound();
+    const { rows: pre } = await this.pool.query(`select product_id, format_id from order_lines where order_id = $1 and state = 'open'`, [id]);
+    const { rows: prevRows } = await this.pool.query(`select id, product_id, format_id, kind, base_price, max_discount, min_price, discount, needs_approval from order_lines where order_id = $1 and state = 'open'`, [id]);
+    const prepared = await this.prepare(input.lines, new Map(prevRows.map((r) => [r.id, r])));
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      if (o.version !== input.version) throw orderConflict();
+      if (o.status !== 'placed' && o.status !== 'ready') throw Errors.badRequest('Заказ уже в цеху или выдан: изменения — через запрос главному менеджеру');
+      // После цеха бумага уже списана с рулонов: изменение создало бы второй резерв (Р-09).
+      if (o.workshop_at) throw Errors.badRequest('Заказ прошёл цех: изменения — через запрос главному менеджеру (Р-09)');
+      await this.stock.lockGroups(tx, [...pre.map((r) => ({ productId: r.product_id, formatId: r.format_id })), ...prepared]);
+      const old = await this.linesOf(tx, id);
+      if (old.some((l) => l.state === 'issued')) throw Errors.badRequest('Часть заказа уже выдана');
+      // Одобренные главным менеджером цены остаются одобренными, если позиция и скидка не менялись.
+      const approved = new Set(o.approval === 'approved' ? old.filter((l) => l.needs_approval).map((l) => `${l.id}:${Number(l.discount)}`) : []);
+      for (const l of old) {
+        await this.stock.releaseIn(tx, ctx, l.reservation_id, `Изменение заказа ${o.number}`);
+        await tx.execute(sql`update order_lines set state = 'replaced' where id = ${l.id}`);
+      }
+      const { rows: pos } = await tx.execute<{ p: number }>(sql`select coalesce(max(position), 0) as p from order_lines where order_id = ${id}`);
+      const expiresAt = new Date(Date.now() + input.reserveDays * DAY);
+      const placed = await this.placeLines(tx, ctx, o, prepared, expiresAt, Number(pos[0]!.p) + 1, approved, ip);
+      const approval: ApprovalState = placed.needsApproval ? 'pending' : placed.keptApproval ? 'approved' : 'none';
+      const status: OrderStatus = !placed.needsApproval && !prepared.some((l) => l.kind === 'sheets') ? 'ready' : 'placed';
+      await tx.execute(sql`update order_requests set status = 'withdrawn', decided_at = now() where order_id = ${id} and kind = 'price' and status = 'pending'`);
+      if (placed.needsApproval) await tx.execute(sql`insert into order_requests (order_id, kind, requested_by) values (${id}, 'price', ${ctx.user.id})`);
+      await tx.execute(sql`
+        update orders set total = ${placed.total}, approval = ${approval}, approval_note = null, status = ${status}, urgent = ${input.urgent},
+               note = ${input.note}, reserve_days = ${input.reserveDays}, version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'updated', { totalBefore: Number(o.total), total: placed.total, lines: placed.summary, reserveUntil: expiresAt.toISOString(), approval });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.updated', objectType: 'order', objectId: id, oldValues: { total: Number(o.total) }, newValues: { total: placed.total }, ip });
+    });
+  }
+
+  /**
+   * Отмена с причиной (№134–136). Менеджер — до передачи в цех; главный менеджер и владелец — и в цеху.
+   * Резерв снимается; если рулон заказа сейчас в резке, резерв держится до ввода остатка (З6-2).
+   */
+  async cancel(ctx: AuthContext, id: string, reason: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      await this.cancelLocked(tx, ctx, o, reason, ip);
+    });
+  }
+
+  private async cancelLocked(tx: Tx, ctx: AuthContext, o: { id: string; number: string; status: OrderStatus; workshop_at: Date | null }, reason: string, ip: string | null) {
+    if (!ACTIVE.includes(o.status)) throw orderConflict('Заказ уже выдан или отменён');
+    if (o.status === 'partially_issued') throw Errors.badRequest('Часть заказа уже выдана');
+    if ((o.status === 'in_workshop' || o.workshop_at) && !this.all(ctx)) throw Errors.badRequest('Заказ в цеху: отмена — через запрос главному менеджеру (Р-09)');
+    const lines = await this.linesOf(tx, o.id);
+    if (lines.some((l) => l.state === 'issued')) throw Errors.badRequest('Часть заказа уже выдана');
+    await this.stock.lockGroups(tx, lines.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
+    for (const l of lines) {
+      await tx.execute(sql`update order_lines set state = 'cancelled' where id = ${l.id}`);
+      if (l.kind === 'sheets') {
+        await tx.execute(sql`update reservations set close_reason = ${`Отмена заказа ${o.number}`} where id = ${l.reservation_id}`);
+        await this.stock.recomputeLineHolds(tx, ctx, [l.id]);
+      } else {
+        await this.stock.releaseIn(tx, ctx, l.reservation_id, `Отмена заказа ${o.number}`);
+      }
+    }
+    await tx.execute(sql`update order_requests set status = 'withdrawn', decided_at = now() where order_id = ${o.id} and status = 'pending'`);
+    await tx.execute(sql`
+      update orders set status = 'cancelled', cancel_reason = ${reason}, cancelled_at = now(), cancelled_by = ${ctx.user.id},
+             version = version + 1, updated_at = now() where id = ${o.id}`);
+    await this.event(tx, ctx, o.id, 'cancelled', { reason });
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.cancelled', objectType: 'order', objectId: o.id, reason, ip });
+  }
+
+  // ---------- Согласования ----------
+
+  /** Решение главного менеджера по цене ниже порога (№57). */
+  async decidePrice(ctx: AuthContext, id: string, approve: boolean, note: string | null, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      const { rows } = await tx.execute<{ id: string }>(sql`
+        update order_requests set status = ${approve ? 'approved' : 'rejected'}, decided_at = now(), decided_by = ${ctx.user.id}, decision_note = ${note}
+         where order_id = ${id} and kind = 'price' and status = 'pending' returning id`);
+      if (!rows[0]) throw orderConflict('Запрос уже рассмотрен');
+      const hasSheets = (await this.linesOf(tx, id)).some((l) => l.kind === 'sheets');
+      const status: OrderStatus = approve && !hasSheets && o.status === 'placed' ? 'ready' : o.status;
+      await tx.execute(sql`
+        update orders set approval = ${approve ? 'approved' : 'rejected'}, approval_note = ${note}, status = ${status},
+               version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'approval_decided', { approve, note });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.approval_decided', objectType: 'order', objectId: id, newValues: { approve }, reason: note ?? undefined, ip });
+    });
+  }
+
+  /** Менеджер просит изменить или отменить заказ в цеху (Р-09). */
+  async requestChange(ctx: AuthContext, id: string, reason: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      if (o.status !== 'in_workshop' && !(o.status === 'ready' && o.workshop_at)) throw Errors.badRequest('Запрос нужен только для заказа в цеху');
+      try {
+        await tx.execute(sql`insert into order_requests (order_id, kind, reason, requested_by) values (${id}, 'change', ${reason}, ${ctx.user.id})`);
+      } catch {
+        throw orderConflict('Запрос уже отправлен и ждёт решения');
+      }
+      await this.event(tx, ctx, id, 'change_requested', { reason });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.change_requested', objectType: 'order', objectId: id, reason, ip });
+    });
+  }
+
+  /**
+   * Решение по запросу (Р-09, №137): «вернуть из цеха» — можно, только если резка не началась;
+   * «отменить заказ»; «отклонить».
+   */
+  async decideChange(ctx: AuthContext, id: string, decision: 'return' | 'cancel' | 'reject', note: string | null, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      const { rows } = await tx.execute<{ id: string; reason: string }>(sql`
+        select id, reason from order_requests where order_id = ${id} and kind = 'change' and status = 'pending' for update`);
+      if (!rows[0]) throw orderConflict('Запрос уже рассмотрен');
+      if (decision === 'return') await this.fromWorkshopLocked(tx, ctx, o, ip);
+      if (decision === 'cancel') await this.cancelLocked(tx, ctx, o, note || rows[0].reason, ip);
+      await tx.execute(sql`
+        update order_requests set status = ${decision === 'reject' ? 'rejected' : 'approved'}, decided_at = now(), decided_by = ${ctx.user.id}, decision_note = ${note}
+         where id = ${rows[0].id}`);
+      await this.event(tx, ctx, id, 'change_decided', { decision, note });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.change_decided', objectType: 'order', objectId: id, newValues: { decision }, reason: note ?? undefined, ip });
+    });
+  }
+
+  // ---------- Цех ----------
+
+  /** «Передан в цех» (раздел 7): срок резерва больше не действует (З6-6). */
+  async toWorkshop(ctx: AuthContext, id: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      if (o.status !== 'placed') throw orderConflict('Заказ уже передан в цех или выдан');
+      if (o.approval === 'pending' || o.approval === 'rejected') throw Errors.badRequest('Сначала нужно одобрение цены главным менеджером');
+      const lines = await this.linesOf(tx, id);
+      if (!lines.some((l) => l.kind === 'sheets')) throw Errors.badRequest('В заказе нет листов на резку');
+      // Срок резерва после передачи в цех не действует (З6-6) — для всех резервов заказа.
+      await tx.execute(sql`update reservations set expires_at = null where order_id = ${id} and status = 'active'`);
+      await tx.execute(sql`update orders set status = 'in_workshop', workshop_at = now(), version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'to_workshop');
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.to_workshop', objectType: 'order', objectId: id, ip });
+    });
+  }
+
+  private async fromWorkshopLocked(tx: Tx, ctx: AuthContext, o: { id: string; status: OrderStatus; reserve_days: number }, ip: string | null) {
+    if (o.status !== 'in_workshop') throw orderConflict('Заказ уже не в цеху');
+    const { rows } = await tx.execute<{ n: number }>(sql`
+      select count(*)::int as n from roll_cut_lines cl join order_lines l on l.id = cl.line_id where l.order_id = ${o.id}`);
+    if (rows[0]!.n > 0) throw Errors.badRequest('Резка уже началась: заказ нельзя вернуть из цеха (№137)');
+    const until = new Date(Date.now() + o.reserve_days * DAY);
+    await tx.execute(sql`update reservations set expires_at = ${until} where order_id = ${o.id} and status = 'active'`);
+    await tx.execute(sql`update orders set status = 'placed', workshop_at = null, version = version + 1, updated_at = now() where id = ${o.id}`);
+    await this.event(tx, ctx, o.id, 'from_workshop', { reserveUntil: until.toISOString() });
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.from_workshop', objectType: 'order', objectId: o.id, ip });
+  }
+
+  /** Главный менеджер возвращает заказ из цеха, пока резка не началась. */
+  async fromWorkshop(ctx: AuthContext, id: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      await this.fromWorkshopLocked(tx, ctx, o, ip);
+    });
+  }
+
+  /**
+   * Фактический вес листов (О-2, У-3): менеджер вводит, сумма пересчитывается без подтверждения,
+   * история сохраняется. Резерв позиции пересчитывается по разделу 4.3 ТЗ.
+   */
+  async weigh(ctx: AuthContext, id: string, lineId: string, actualTenths: number, ip: string | null): Promise<void> {
+    if (!UUID.test(lineId)) throw Errors.notFound();
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      if (!hasPermission(ctx.user, 'sheets_weight.all') && !hasPermission(ctx.user, 'sheets_weight.own')) throw Errors.forbidden();
+      if (o.status !== 'in_workshop' && o.status !== 'ready') throw Errors.badRequest('Вес вводится, пока заказ в цеху и не выдан');
+      const { rows } = await tx.execute<{ id: string; kind: string; state: string; product_id: string; format_id: string; actual_kg: string | null; price: number; sum: number; cuts: number }>(sql`
+        select l.id, l.kind, l.state, l.product_id, l.format_id, l.actual_kg, l.price, l.sum,
+               (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts
+          from order_lines l where l.id = ${lineId} and l.order_id = ${id}`);
+      const l = rows[0];
+      if (!l || l.kind !== 'sheets' || l.state !== 'open') throw Errors.notFound();
+      if (l.cuts === 0) throw Errors.badRequest('Резчик ещё не взял рулон для этого заказа');
+      await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
+      const actual = tenthsToKg(actualTenths);
+      const sum = sumByWeight(actual, Number(l.price));
+      await tx.execute(sql`update order_lines set actual_kg = ${actual}, weighed_at = now(), weighed_by = ${ctx.user.id}, sum = ${sum} where id = ${lineId}`);
+      await this.stock.recomputeLineHolds(tx, ctx, [lineId]);
+      const { rows: t } = await tx.execute<{ total: number; waiting: number }>(sql`
+        select coalesce(sum(sum), 0)::bigint as total,
+               count(*) filter (where kind = 'sheets' and actual_kg is null)::int as waiting
+          from order_lines where order_id = ${id} and state in ('open', 'issued')`);
+      const status: OrderStatus = o.status === 'in_workshop' && t[0]!.waiting === 0 ? 'ready' : o.status;
+      await tx.execute(sql`update orders set total = ${Number(t[0]!.total)}, status = ${status}, version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'weighed', {
+        line: lineId,
+        before: kg(l.actual_kg),
+        actual,
+        sumBefore: Number(l.sum),
+        sum,
+        totalBefore: Number(o.total),
+        total: Number(t[0]!.total),
+      });
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'order.weighed',
+        objectType: 'order',
+        objectId: id,
+        oldValues: { kg: kg(l.actual_kg), total: Number(o.total) },
+        newValues: { kg: actual, total: Number(t[0]!.total) },
+        ip,
+      });
+    });
+  }
+
+  /** Продление срока резерва главным менеджером (З6-1, С5-4). */
+  async extend(ctx: AuthContext, id: string, days: number, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      const { rows: dated } = await tx.execute<{ n: number }>(sql`select count(*)::int as n from reservations where order_id = ${id} and status = 'active' and expires_at is not null`);
+      if (!ACTIVE.includes(o.status) || o.status === 'in_workshop' || dated[0]!.n === 0) throw Errors.badRequest('У заказа нет резерва со сроком');
+      const until = new Date(Date.now() + days * DAY);
+      await tx.execute(sql`update reservations set expires_at = ${until} where order_id = ${id} and status = 'active' and expires_at is not null`);
+      await this.event(tx, ctx, id, 'extended', { until: until.toISOString() });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.extended', objectType: 'order', objectId: id, newValues: { until: until.toISOString() }, ip });
+    });
+  }
+
+  // ---------- Выдача (склад) ----------
+
+  private async lockOrderForWarehouse(tx: Tx, id: string) {
+    if (!UUID.test(id)) throw Errors.notFound();
+    const { rows } = await tx.execute<{ id: string; number: string; status: OrderStatus; approval: ApprovalState; total: number }>(sql`
+      select id, number, status, approval, total from orders where id = ${id} for update`);
+    if (!rows[0]) throw Errors.notFound();
+    return rows[0];
+  }
+
+  /**
+   * Замена рулона при выдаче (З6-5): на другой свободный того же формата. Сумма — по весу нового рулона.
+   */
+  async swapUnit(ctx: AuthContext, id: string, lineId: string, fromUnit: string, toUnit: string, ip: string | null): Promise<void> {
+    if (![lineId, fromUnit, toUnit].every((x) => UUID.test(x))) throw Errors.notFound();
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrderForWarehouse(tx, id);
+      if (o.status !== 'ready' && o.status !== 'partially_issued') throw orderConflict('Заказ не готов к выдаче');
+      const { rows } = await tx.execute<{ id: string; kind: string; state: string; product_id: string; format_id: string; reservation_id: string; price: number; sum: number }>(sql`
+        select id, kind, state, product_id, format_id, reservation_id, price, sum from order_lines where id = ${lineId} and order_id = ${id}`);
+      const l = rows[0];
+      if (!l || l.kind === 'sheets' || l.state !== 'open') throw Errors.notFound();
+      await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
+      const { rows: units } = await tx.execute<{ id: string; number: string; state: string; reservation_id: string | null; current: string; product_id: string; format_id: string }>(sql`
+        select id, number, state, reservation_id, current_weight_kg as current, product_id, format_id from stock_units
+         where id in (${fromUnit}::uuid, ${toUnit}::uuid) order by number for update`);
+      const from = units.find((u) => u.id === fromUnit);
+      const to = units.find((u) => u.id === toUnit);
+      if (!from || from.reservation_id !== l.reservation_id) throw orderConflict('Этот рулон не в резерве заказа');
+      if (!to || to.product_id !== l.product_id || to.format_id !== l.format_id) throw Errors.badRequest('Рулон для замены — того же товара и формата');
+      if (to.state !== 'free') throw orderConflict(`Рулон ${to.number} уже занят`);
+      // Целый рулон продаётся, только если остаток группы покрывает резервы под листы (раздел 4.2).
+      const { rows: tt } = await tx.execute<{ free: string; cutting: string; reserved: string }>(sql`
+        select coalesce((select sum(current_weight_kg) from stock_units where product_id = ${l.product_id} and format_id = ${l.format_id} and state = 'free'), 0) as free,
+               coalesce((select sum(current_weight_kg) from stock_units where product_id = ${l.product_id} and format_id = ${l.format_id} and state = 'cutting'), 0) as cutting,
+               coalesce((select sum(weight_kg) from reservations where product_id = ${l.product_id} and format_id = ${l.format_id} and kind = 'weight' and status = 'active'), 0) as reserved`);
+      const free = kgToTenths(tt[0]!.free) + kgToTenths(from.current) - kgToTenths(to.current);
+      if (free + kgToTenths(tt[0]!.cutting) < kgToTenths(tt[0]!.reserved) && kgToTenths(to.current) > kgToTenths(from.current)) {
+        throw notEnough(tenthsToKg(Math.max(kgToTenths(tt[0]!.free) + kgToTenths(tt[0]!.cutting) - kgToTenths(tt[0]!.reserved), 0)));
+      }
+      await tx.execute(sql`update stock_units set state = 'free', reservation_id = null, updated_at = now() where id = ${fromUnit}`);
+      await tx.execute(sql`update stock_units set state = 'reserved', reservation_id = ${l.reservation_id}, updated_at = now() where id = ${toUnit}`);
+      const { rows: w } = await tx.execute<{ kg: string; n: number }>(sql`
+        select coalesce(sum(current_weight_kg), 0) as kg, count(*)::int as n from stock_units where reservation_id = ${l.reservation_id}`);
+      const sum = l.kind === 'packs' ? sumByCount(w[0]!.n, Number(l.price)) : sumByWeight(kg(w[0]!.kg)!, Number(l.price));
+      await tx.execute(sql`update order_lines set sum = ${sum} where id = ${lineId}`);
+      const { rows: t } = await tx.execute<{ total: number }>(sql`select coalesce(sum(sum), 0)::bigint as total from order_lines where order_id = ${id} and state in ('open', 'issued')`);
+      await tx.execute(sql`update orders set total = ${Number(t[0]!.total)}, version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'unit_swapped', { from: from.number, fromKg: kg(from.current), to: to.number, toKg: kg(to.current), sumBefore: Number(l.sum), sum });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.unit_swapped', objectType: 'order', objectId: id, oldValues: { unit: from.number }, newValues: { unit: to.number, sum }, ip });
+    });
+  }
+
+  /**
+   * Выдача (Р-06): заведующий складом выдаёт заказ целиком или частями (№76–77). Рулоны и пачки
+   * списываются со склада; листы уже списаны с рулонов при резке. Повторная выдача невозможна (T-34).
+   * Проверка оплаты и лимита перед выдачей подключается на Шаге «Финансы».
+   */
+  async issue(ctx: AuthContext, id: string, lineIds: string[], ip: string | null): Promise<void> {
+    if (!lineIds.length || lineIds.some((x) => !UUID.test(x))) throw Errors.badRequest('Выберите позиции для выдачи');
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrderForWarehouse(tx, id);
+      if (o.status !== 'ready' && o.status !== 'partially_issued') throw orderConflict('Заказ не готов к выдаче или уже выдан');
+      if (o.approval === 'pending' || o.approval === 'rejected') throw Errors.badRequest('Цена заказа не одобрена');
+      const lines = await this.linesOf(tx, id);
+      const pick = lines.filter((l) => lineIds.includes(l.id));
+      if (pick.length !== new Set(lineIds).size) throw Errors.notFound();
+      if (pick.some((l) => l.state !== 'open')) throw orderConflict('Позиция уже выдана');
+      if (pick.some((l) => l.kind === 'sheets' && l.actual_kg === null)) throw Errors.badRequest('Сначала нужен фактический вес листов');
+      await this.stock.lockGroups(tx, pick.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
+      const issued: Array<Record<string, unknown>> = [];
+      for (const l of pick) {
+        if (l.kind !== 'sheets') {
+          const r = await this.stock.issueIn(tx, ctx, l.reservation_id);
+          issued.push({ line: l.id, units: r.units, kg: r.kg });
+        } else {
+          issued.push({ line: l.id, kg: kg(l.actual_kg) });
+        }
+        await tx.execute(sql`update order_lines set state = 'issued', issued_at = now(), issued_by = ${ctx.user.id} where id = ${l.id}`);
+      }
+      const left = lines.filter((l) => l.state === 'open' && !lineIds.includes(l.id)).length;
+      const status: OrderStatus = left === 0 ? 'issued' : 'partially_issued';
+      await tx.execute(sql`update orders set status = ${status}, version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'issued', { lines: issued, complete: left === 0 });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.issued', objectType: 'order', objectId: id, newValues: { number: o.number, lines: issued.length, complete: left === 0 }, ip });
+    });
+  }
+
+  // ---------- Чтение ----------
+
+  private visibleWhere(ctx: AuthContext, from = 1): { where: string; args: unknown[] } {
+    if (this.all(ctx)) return { where: 'true', args: [] };
+    return { where: `(o.manager_id = $${from} or c.responsible_manager_id = $${from})`, args: [ctx.user.id] };
+  }
+
+  async list(ctx: AuthContext, q: { tab: 'active' | 'ready' | 'done' | 'cancelled' | 'all'; search: string | null; clientId: string | null }): Promise<OrderRow[]> {
+    const v = this.visibleWhere(ctx);
+    const args = [...v.args];
+    const statuses: Record<typeof q.tab, OrderStatus[]> = {
+      active: ['placed', 'in_workshop', 'ready', 'partially_issued'],
+      ready: ['ready', 'partially_issued'],
+      done: ['issued', 'closed'],
+      cancelled: ['cancelled'],
+      all: ['placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelled'],
+    };
+    args.push(statuses[q.tab]);
+    args.push(UNITS[ctx.user.locale].gsm);
+    let extra = '';
+    if (q.search) {
+      args.push(`%${q.search.trim().toLowerCase().replace(/[\\%_]/g, '')}%`);
+      extra += ` and (lower(o.number) like $${args.length} or c.name_norm like $${args.length} or lower(c.name) like $${args.length})`;
+    }
+    if (q.clientId && UUID.test(q.clientId)) {
+      args.push(q.clientId);
+      extra += ` and o.client_id = $${args.length}`;
+    }
+    const { rows } = await this.pool.query(
+      `select o.id, o.number, o.status, o.approval, o.urgent, o.total, o.created_at, c.name as client, m.full_name as manager,
+              (select min(r.expires_at) from reservations r where r.order_id = o.id and r.status = 'active') as until,
+              (select string_agg(distinct t.name || coalesce(' ' || p.density_gsm || ' ' || $${v.args.length + 2}, ''), ', ')
+                 from order_lines l join products p on p.id = l.product_id join material_types t on t.id = p.type_id
+                where l.order_id = o.id and l.state in ('open', 'issued', 'cancelled')) as items
+         from orders o join clients c on c.id = o.client_id left join users m on m.id = o.manager_id
+        where ${v.where} and o.status = any($${v.args.length + 1}::text[]) ${extra}
+        order by o.urgent desc, o.created_at desc limit 200`,
+      args,
+    );
+    const short = await this.shortageByLine();
+    const { rows: lineOrders } = await this.pool.query<{ id: string; order_id: string }>(
+      `select id, order_id from order_lines where order_id = any($1::uuid[])`,
+      [rows.map((r) => r.id)],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      clientName: r.client,
+      managerName: r.manager,
+      status: r.status,
+      approval: r.approval,
+      urgent: r.urgent,
+      total: Number(r.total),
+      items: r.items ?? '',
+      createdAt: r.created_at.toISOString(),
+      reserveUntil: r.until?.toISOString() ?? null,
+      reserveExpired: r.until !== null && r.until.getTime() < Date.now(),
+      shortage: lineOrders.some((l) => l.order_id === r.id && short.has(l.id)),
+    }));
+  }
+
+  /**
+   * Нехватка бумаги по группам (З6-4): свободные + в резке − резервы под листы < 0.
+   * Бумага распределяется по заказам в порядке оформления; нехватка — у последних.
+   */
+  private async shortageByLine(): Promise<Map<string, number>> {
+    const { rows } = await this.pool.query<{ product_id: string; format_id: string; stock: string; line_id: string | null; hold: string }>(
+      `with g as (
+         select product_id, format_id, sum(weight_kg) as held from reservations
+          where kind = 'weight' and status = 'active' group by product_id, format_id),
+       s as (
+         select g.product_id, g.format_id, g.held,
+                coalesce((select sum(current_weight_kg) from stock_units u where u.product_id = g.product_id and u.format_id = g.format_id
+                           and u.state in ('free', 'cutting')), 0) as stock
+           from g)
+       select s.product_id, s.format_id, s.stock, l.id as line_id, r.weight_kg as hold
+         from s join reservations r on r.product_id = s.product_id and r.format_id = s.format_id and r.kind = 'weight' and r.status = 'active'
+         left join order_lines l on l.reservation_id = r.id
+         left join orders o on o.id = l.order_id
+        where s.held > s.stock
+        order by s.product_id, s.format_id, coalesce(o.created_at, r.created_at), l.position`,
+    );
+    const out = new Map<string, number>();
+    let key = '';
+    let cum = 0;
+    let stock = 0;
+    for (const r of rows) {
+      const k = `${r.product_id}:${r.format_id}`;
+      if (k !== key) {
+        key = k;
+        cum = 0;
+        stock = kgToTenths(r.stock);
+      }
+      const hold = kgToTenths(r.hold);
+      cum += hold;
+      const short = Math.min(hold, cum - stock);
+      if (short > 0 && r.line_id) out.set(r.line_id, short);
+    }
+    return out;
+  }
+
+  async get(ctx: AuthContext, id: string, opts: { warehouse?: boolean } = {}): Promise<OrderView> {
+    if (!UUID.test(id)) throw Errors.notFound();
+    const { rows } = await this.pool.query(
+      `select o.*, c.name as client, m.full_name as manager, cb.full_name as created_name
+         from orders o join clients c on c.id = o.client_id left join users m on m.id = o.manager_id
+         left join users cb on cb.id = o.created_by where o.id = $1`,
+      [id],
+    );
+    const o = rows[0];
+    if (!o || (!opts.warehouse && !(await this.ownCheck(ctx, o)))) throw Errors.notFound();
+    const loc = ctx.user.locale;
+    const { rows: lines } = await this.pool.query(
+      `select l.*, p.category, m.name as m_name, t.name as t_name, p.density_gsm, f.width_cm, f.length_cm, f.sheets_per_pack,
+              r.weight_kg as res_kg, r.status as res_status, r.expires_at, w.full_name as weighed_name
+         from order_lines l join products p on p.id = l.product_id
+         join manufacturers m on m.id = p.manufacturer_id join material_types t on t.id = p.type_id
+         join product_formats f on f.id = l.format_id left join reservations r on r.id = l.reservation_id
+         left join users w on w.id = l.weighed_by
+        where l.order_id = $1 and (l.state <> 'replaced') order by l.position`,
+      [id],
+    );
+    const showCancelled = o.status === 'cancelled';
+    const visible = lines.filter((l) => showCancelled || l.state !== 'cancelled');
+    const resIds = visible.map((l) => l.reservation_id).filter(Boolean);
+    const { rows: units } = await this.pool.query(
+      `select u.id, u.number, u.current_weight_kg as kg, u.state, u.reservation_id as res from stock_units u where u.reservation_id = any($1::uuid[])
+       union all
+       select u.id, u.number, -m.delta_kg as kg, 'issued' as state, m.reservation_id as res
+         from stock_movements m join stock_units u on u.id = m.unit_id where m.type = 'issue' and m.reservation_id = any($1::uuid[])
+       order by number`,
+      [resIds],
+    );
+    const { rows: cuts } = await this.pool.query(
+      `select cl.line_id, cl.share_kg, c.taken_at, c.returned_at, c.used_kg, u.number, x.full_name as cutter
+         from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id join stock_units u on u.id = c.unit_id
+         left join users x on x.id = c.cutter_id where cl.line_id = any($1::uuid[]) order by c.taken_at`,
+      [visible.map((l) => l.id)],
+    );
+    const { rows: events } = await this.pool.query(
+      `select e.id, e.at, e.type, e.data, u.full_name as by_name from order_events e left join users u on u.id = e.by_id
+        where e.order_id = $1 order by e.id desc`,
+      [id],
+    );
+    const { rows: req } = await this.pool.query(
+      `select q.id, q.reason, q.requested_at, u.full_name as by_name from order_requests q left join users u on u.id = q.requested_by
+        where q.order_id = $1 and q.kind = 'change' and q.status = 'pending'`,
+      [id],
+    );
+    const short = await this.shortageByLine();
+    const lineViews: OrderLineView[] = visible.map((l) => {
+      const us = units.filter((u) => u.res === l.reservation_id).map((u) => ({ id: u.id, number: u.number, weightKg: kg(u.kg)!, state: u.state }));
+      const unitsKg = us.reduce((s, u) => s + kgToTenths(u.weightKg), 0);
+      const weightKg =
+        l.kind === 'sheets' ? (l.actual_kg ? kg(l.actual_kg) : String(Number(l.theoretical_kg).toFixed(3))) : l.kind === 'rolls' ? tenthsToKg(unitsKg) : tenthsToKg(unitsKg);
+      return {
+        id: l.id,
+        position: l.position,
+        kind: l.kind,
+        productId: l.product_id,
+        formatId: l.format_id,
+        label: label(l, loc),
+        format: fmt(l, loc),
+        pick: l.pick,
+        units: us,
+        unitCount: l.unit_count,
+        sheetWidthCm: num(l.sheet_width_cm),
+        sheetLengthCm: num(l.sheet_length_cm),
+        sheets: l.sheets,
+        theoreticalKg: l.theoretical_kg,
+        actualKg: kg(l.actual_kg),
+        weighedAt: l.weighed_at?.toISOString() ?? null,
+        weighedBy: l.weighed_name,
+        weightKg,
+        priceUnit: priceUnitOf(l.category),
+        basePrice: Number(l.base_price),
+        discount: Number(l.discount),
+        price: Number(l.price),
+        floor: Number(l.floor),
+        needsApproval: l.needs_approval,
+        sum: Number(l.sum),
+        reservedKg: l.res_status === 'active' ? (l.kind === 'sheets' ? kg(l.res_kg)! : tenthsToKg(unitsKg)) : '0.0',
+        shortageKg: short.has(l.id) ? tenthsToKg(short.get(l.id)!) : null,
+        cuts: cuts
+          .filter((c) => c.line_id === l.id)
+          .map((c) => ({
+            unitNumber: c.number,
+            cutter: c.cutter,
+            takenAt: c.taken_at.toISOString(),
+            returnedAt: c.returned_at?.toISOString() ?? null,
+            usedKg: kg(c.used_kg),
+            shareKg: kg(c.share_kg),
+          })),
+        state: l.state,
+        issuedAt: l.issued_at?.toISOString() ?? null,
+      };
+    });
+    const until = visible.map((l) => (l.res_status === 'active' ? l.expires_at : null)).filter(Boolean) as Date[];
+    const reserveUntil = until.length ? new Date(Math.min(...until.map((d) => d.getTime()))) : null;
+    const status = o.status as OrderStatus;
+    const mine = !opts.warehouse && (await this.ownCheck(ctx, o));
+    const all = this.all(ctx);
+    const issuedAny = lineViews.some((l) => l.state === 'issued');
+    const sheetsOpen = lineViews.some((l) => l.kind === 'sheets' && l.state === 'open');
+    const anyCut = lineViews.some((l) => l.cuts.length > 0);
+    const canWeigh = hasPermission(ctx.user, 'sheets_weight.all') || (hasPermission(ctx.user, 'sheets_weight.own') && mine);
+    return {
+      id: o.id,
+      number: o.number,
+      clientId: o.client_id,
+      clientName: o.client,
+      managerId: o.manager_id,
+      managerName: o.manager,
+      status,
+      approval: o.approval,
+      approvalNote: o.approval_note,
+      urgent: o.urgent,
+      note: o.note,
+      reserveDays: o.reserve_days,
+      reserveUntil: reserveUntil?.toISOString() ?? null,
+      reserveExpired: reserveUntil !== null && reserveUntil.getTime() < Date.now(),
+      total: Number(o.total),
+      totalKg: tenthsToKg(
+        lineViews.filter((l) => l.state !== 'cancelled').reduce((s, l) => s + (l.kind === 'packs' ? 0 : kgToTenths(l.kind === 'sheets' ? (l.actualKg ?? tenthsToKg(reserveTenths(l.theoreticalKg!))) : l.weightKg!)), 0),
+      ),
+      createdAt: o.created_at.toISOString(),
+      createdBy: o.created_name,
+      cancelReason: o.cancel_reason,
+      version: o.version,
+      lines: lineViews,
+      events: events.map((e): OrderEventView => ({ id: String(e.id), at: e.at.toISOString(), by: e.by_name, type: e.type, data: e.data })),
+      changeRequest: req[0] ? { id: req[0].id, reason: req[0].reason, by: req[0].by_name, at: req[0].requested_at.toISOString() } : null,
+      can: {
+        edit: mine && (status === 'placed' || status === 'ready') && !issuedAny && !o.workshop_at,
+        cancel: mine && (status === 'placed' || status === 'ready' || status === 'in_workshop') && !issuedAny && (all || (!o.workshop_at && status !== 'in_workshop')),
+        toWorkshop: mine && status === 'placed' && sheetsOpen && (o.approval === 'none' || o.approval === 'approved'),
+        returnFromWorkshop: all && status === 'in_workshop' && !anyCut,
+        weigh: canWeigh && (status === 'in_workshop' || status === 'ready'),
+        requestChange: !all && mine && (status === 'in_workshop' || (status === 'ready' && Boolean(o.workshop_at))) && !issuedAny && !req[0],
+        decide: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide'),
+        issue: hasPermission(ctx.user, 'issue.goods') && (status === 'ready' || status === 'partially_issued'),
+        extend: hasPermission(ctx.user, 'approvals.decide') && reserveUntil !== null,
+      },
+    };
+  }
+
+  /** «Мои дела» (З6-1, З6-4): согласования, просроченные резервы и нехватка — главному менеджеру. */
+  async attention(ctx: AuthContext): Promise<OrdersAttention> {
+    const decide = hasPermission(ctx.user, 'approvals.decide');
+    const v = this.visibleWhere(ctx);
+    const out: OrdersAttention = { approvals: [], expired: [], shortages: [], rejected: 0 };
+    if (decide) {
+      const { rows } = await this.pool.query(
+        `select q.kind, q.reason, q.requested_at, o.id, o.number, o.total, c.name as client, m.full_name as manager
+           from order_requests q join orders o on o.id = q.order_id join clients c on c.id = o.client_id left join users m on m.id = o.manager_id
+          where q.status = 'pending' order by q.requested_at`,
+      );
+      out.approvals = rows.map((r) => ({ orderId: r.id, number: r.number, clientName: r.client, managerName: r.manager, kind: r.kind, reason: r.reason, total: Number(r.total), at: r.requested_at.toISOString() }));
+    }
+    // Просроченные резервы: главный менеджер видит все, менеджер — свои.
+    const { rows: exp } = await this.pool.query(
+      `select o.id, o.number, c.name as client, m.full_name as manager, min(r.expires_at) as until,
+              coalesce(sum(case when r.kind = 'weight' then r.weight_kg else (select sum(u.current_weight_kg) from stock_units u where u.reservation_id = r.id) end), 0) as kg
+         from reservations r join orders o on o.id = r.order_id join clients c on c.id = o.client_id left join users m on m.id = o.manager_id
+        where r.status = 'active' and r.expires_at < now() and ${v.where}
+        group by o.id, o.number, c.name, m.full_name order by min(r.expires_at)`,
+      v.args,
+    );
+    out.expired = exp.map((r) => ({ orderId: r.id, number: r.number, clientName: r.client, managerName: r.manager, reserveUntil: r.until.toISOString(), reservedKg: kg(r.kg)! }));
+    if (decide) {
+      const short = await this.shortageByLine();
+      if (short.size) {
+        const { rows } = await this.pool.query(
+          `select l.id, l.product_id, l.format_id, o.id as order_id, o.number, m.name as m_name, t.name as t_name, p.density_gsm,
+                  f.width_cm, f.length_cm, f.sheets_per_pack
+             from order_lines l join orders o on o.id = l.order_id join products p on p.id = l.product_id
+             join manufacturers m on m.id = p.manufacturer_id join material_types t on t.id = p.type_id join product_formats f on f.id = l.format_id
+            where l.id = any($1::uuid[]) order by o.created_at`,
+          [[...short.keys()]],
+        );
+        const groups = new Map<string, OrdersAttention['shortages'][number]>();
+        for (const r of rows) {
+          const k = `${r.product_id}:${r.format_id}`;
+          const g = groups.get(k) ?? { label: label(r, ctx.user.locale), format: fmt(r, ctx.user.locale), shortageKg: '0.0', orders: [] };
+          g.orders.push({ orderId: r.order_id, number: r.number, shortageKg: tenthsToKg(short.get(r.id)!) });
+          g.shortageKg = tenthsToKg(kgToTenths(g.shortageKg) + short.get(r.id)!);
+          groups.set(k, g);
+        }
+        out.shortages = [...groups.values()];
+      }
+    } else {
+      const { rows } = await this.pool.query(
+        `select count(*)::int as n from orders o join clients c on c.id = o.client_id where ${v.where} and o.approval = 'rejected' and o.status in ('placed', 'ready')`,
+        v.args,
+      );
+      out.rejected = rows[0].n;
+    }
+    return out;
+  }
+
+  /** Склад: заказы, готовые к выдаче (без денег — склад видит товар и вес). */
+  async toIssue(ctx: AuthContext) {
+    const { rows } = await this.pool.query(
+      `select o.id, o.number, o.status, o.urgent, o.approval, c.name as client, m.full_name as manager, o.updated_at
+         from orders o join clients c on c.id = o.client_id left join users m on m.id = o.manager_id
+        where o.status in ('ready', 'partially_issued') and o.approval in ('none', 'approved')
+        order by o.urgent desc, o.updated_at`,
+    );
+    const out = [];
+    for (const r of rows) {
+      const view = await this.get(ctx, r.id, { warehouse: true });
+      out.push({
+        id: r.id,
+        number: r.number,
+        status: r.status,
+        urgent: r.urgent,
+        clientName: r.client,
+        managerName: r.manager,
+        lines: view.lines
+          .filter((l) => l.state !== 'cancelled')
+          .map((l) => ({
+            id: l.id,
+            kind: l.kind,
+            label: l.label,
+            format: l.format,
+            units: l.units,
+            sheet: l.kind === 'sheets' ? `${l.sheetWidthCm}×${l.sheetLengthCm}` : null,
+            sheets: l.sheets,
+            weightKg: l.weightKg,
+            state: l.state,
+            productId: l.productId,
+            formatId: l.formatId,
+          })),
+      });
+    }
+    return out;
+  }
+}

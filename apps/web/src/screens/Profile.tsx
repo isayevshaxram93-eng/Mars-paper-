@@ -27,7 +27,7 @@ export function ProfileScreen({ me, go }: { me: Me; go: (s: Screen) => void }) {
     },
   });
 
-  // На телефоне в нижней навигации 3 раздела; остальные доступны отсюда.
+  // На телефоне в нижней навигации до 4 разделов; остальные доступны отсюда.
   const more = NAV.filter((n) => canOpenScreen(me, n.screen)).slice(PHONE_NAV_LIMIT);
 
   return (

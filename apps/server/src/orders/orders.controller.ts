@@ -1,0 +1,195 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
+import { LINE_KINDS, MAX_LINES, MAX_SHEETS, MAX_UNITS_PER_LINE, ORDER_RESERVE_DAYS, PRICE_MAX, SIZE_PATTERN, UNIT_WEIGHT_MAX_TENTHS, parseKg } from '@mars/shared';
+import { z } from 'zod';
+import { ClientIp, CurrentAuth, RequirePermission, type AuthContext } from '../auth/auth.decorators';
+import { parseBody } from '../common/errors';
+import { OrdersService, type LineInput } from './orders.service';
+
+const uuid = z.string().regex(/^[0-9a-f-]{36}$/i);
+const size = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(',', '.'))
+  .refine((v) => SIZE_PATTERN.test(v) && Number(v) >= 1 && Number(v) <= 1000, 'size');
+const reason = z.string().trim().min(3).max(300);
+const note = z.string().trim().max(300).nullish().transform((v) => v || null);
+const days = z.number().int().refine((d) => (ORDER_RESERVE_DAYS as readonly number[]).includes(d), 'days');
+
+const Line = z
+  .object({
+    id: uuid.nullish().transform((v) => v ?? null),
+    kind: z.enum(LINE_KINDS),
+    productId: uuid,
+    formatId: uuid,
+    unitIds: z.array(uuid).min(1).max(MAX_UNITS_PER_LINE).nullish().transform((v) => v ?? null),
+    count: z.number().int().min(1).max(MAX_UNITS_PER_LINE).nullish().transform((v) => v ?? null),
+    sheetWidthCm: size.nullish().transform((v) => v ?? null),
+    sheetLengthCm: size.nullish().transform((v) => v ?? null),
+    sheets: z.number().int().min(1).max(MAX_SHEETS).nullish().transform((v) => v ?? null),
+    discount: z.number().int().min(0).max(PRICE_MAX).default(0),
+  })
+  .refine((l) => l.kind === 'sheets' || Boolean(l.unitIds) !== Boolean(l.count), { path: ['count'], message: 'units_or_count' })
+  .refine((l) => l.kind !== 'sheets' || (l.sheetWidthCm && l.sheetLengthCm && l.sheets), { path: ['sheets'], message: 'required' });
+
+const CreateBody = z.object({
+  clientId: uuid,
+  urgent: z.boolean().default(false),
+  note,
+  reserveDays: days.default(3),
+  idempotencyKey: z.string().min(8).max(64).nullish().transform((v) => v ?? null),
+  lines: z.array(Line).min(1).max(MAX_LINES),
+});
+const UpdateBody = z.object({
+  version: z.number().int().min(1),
+  urgent: z.boolean().default(false),
+  note,
+  reserveDays: days.default(3),
+  lines: z.array(Line).min(1).max(MAX_LINES),
+});
+const ListQuery = z.object({
+  tab: z.enum(['active', 'ready', 'done', 'cancelled', 'all']).default('active'),
+  q: z.string().max(60).optional(),
+  clientId: uuid.optional(),
+});
+const CancelBody = z.object({ reason });
+const DecideBody = z.object({ approve: z.boolean(), note });
+const ChangeBody = z.object({ reason });
+const ChangeDecideBody = z.object({ decision: z.enum(['return', 'cancel', 'reject']), note });
+const WeighBody = z.object({
+  actualKg: z.string().transform((v, c) => {
+    const t = parseKg(v);
+    if (t === null || t <= 0 || t > UNIT_WEIGHT_MAX_TENTHS * 20) {
+      c.addIssue({ code: 'custom', message: 'weight' });
+      return z.NEVER;
+    }
+    return t;
+  }),
+});
+const ExtendBody = z.object({ days });
+const SwapBody = z.object({ fromUnitId: uuid, toUnitId: uuid });
+const IssueBody = z.object({ lineIds: z.array(uuid).min(1).max(MAX_LINES) });
+
+const lines = (ls: z.infer<typeof Line>[]): LineInput[] => ls;
+
+/**
+ * Заказы. Права — раздел 8 ТЗ 1.1: заказ — владелец и главный менеджер (все), менеджер (свои);
+ * согласования — главный менеджер; фактический вес — главный менеджер и менеджер (свои);
+ * выдача — заведующий складом.
+ */
+@Controller('orders')
+export class OrdersController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Get()
+  @RequirePermission('orders.all', 'orders.own')
+  list(@CurrentAuth() ctx: AuthContext, @Query() query: unknown) {
+    const q = parseBody(ListQuery, query);
+    return this.orders.list(ctx, { tab: q.tab, search: q.q?.trim() || null, clientId: q.clientId ?? null });
+  }
+
+  @Get('attention')
+  @RequirePermission('orders.all', 'orders.own')
+  attention(@CurrentAuth() ctx: AuthContext) {
+    return this.orders.attention(ctx);
+  }
+
+  @Get('issue')
+  @RequirePermission('issue.goods')
+  toIssue(@CurrentAuth() ctx: AuthContext) {
+    return this.orders.toIssue(ctx);
+  }
+
+  @Get(':id')
+  @RequirePermission('orders.all', 'orders.own')
+  get(@CurrentAuth() ctx: AuthContext, @Param('id') id: string) {
+    return this.orders.get(ctx, id);
+  }
+
+  @Post()
+  @RequirePermission('orders.all', 'orders.own')
+  async create(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(CreateBody, body);
+    return { id: await this.orders.create(ctx, { ...b, lines: lines(b.lines) }, ip) };
+  }
+
+  @Put(':id')
+  @RequirePermission('orders.all', 'orders.own')
+  @HttpCode(204)
+  async update(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(UpdateBody, body);
+    await this.orders.update(ctx, id, { ...b, lines: lines(b.lines) }, ip);
+  }
+
+  @Post(':id/cancel')
+  @RequirePermission('orders.all', 'orders.own')
+  @HttpCode(204)
+  async cancel(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.cancel(ctx, id, parseBody(CancelBody, body).reason, ip);
+  }
+
+  @Post(':id/workshop')
+  @RequirePermission('orders.all', 'orders.own')
+  @HttpCode(204)
+  async toWorkshop(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @ClientIp() ip: string | null) {
+    await this.orders.toWorkshop(ctx, id, ip);
+  }
+
+  @Post(':id/workshop/return')
+  @RequirePermission('approvals.decide')
+  @HttpCode(204)
+  async fromWorkshop(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @ClientIp() ip: string | null) {
+    await this.orders.fromWorkshop(ctx, id, ip);
+  }
+
+  @Post(':id/lines/:lineId/weight')
+  @RequirePermission('sheets_weight.all', 'sheets_weight.own')
+  @HttpCode(204)
+  async weigh(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.weigh(ctx, id, lineId, parseBody(WeighBody, body).actualKg, ip);
+  }
+
+  @Post(':id/approval')
+  @RequirePermission('approvals.decide')
+  @HttpCode(204)
+  async decide(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(DecideBody, body);
+    await this.orders.decidePrice(ctx, id, b.approve, b.note, ip);
+  }
+
+  @Post(':id/change-request')
+  @RequirePermission('approvals.request')
+  @HttpCode(204)
+  async requestChange(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.requestChange(ctx, id, parseBody(ChangeBody, body).reason, ip);
+  }
+
+  @Post(':id/change-request/decide')
+  @RequirePermission('approvals.decide')
+  @HttpCode(204)
+  async decideChange(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(ChangeDecideBody, body);
+    await this.orders.decideChange(ctx, id, b.decision, b.note, ip);
+  }
+
+  @Post(':id/extend')
+  @RequirePermission('approvals.decide')
+  @HttpCode(204)
+  async extend(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.extend(ctx, id, parseBody(ExtendBody, body).days, ip);
+  }
+
+  @Post(':id/lines/:lineId/swap')
+  @RequirePermission('issue.goods')
+  @HttpCode(204)
+  async swap(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(SwapBody, body);
+    await this.orders.swapUnit(ctx, id, lineId, b.fromUnitId, b.toUnitId, ip);
+  }
+
+  @Post(':id/issue')
+  @RequirePermission('issue.goods')
+  @HttpCode(204)
+  async issue(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.issue(ctx, id, parseBody(IssueBody, body).lineIds, ip);
+  }
+}

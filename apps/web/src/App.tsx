@@ -14,6 +14,7 @@ import { CatalogScreen, type CatalogPanel } from './screens/catalog/CatalogScree
 import { CutterScreen } from './screens/stock/CutterScreen';
 import { WarehouseScreen, type WarehousePanel } from './screens/stock/WarehouseScreen';
 import { StaffScreen, type StaffPanel } from './screens/Staff';
+import { OrdersScreen, panelFromHash, type OrdersPanel } from './screens/orders/OrdersScreen';
 import { Shell, useScreen } from './Shell';
 import { errorText } from './ui';
 
@@ -24,6 +25,16 @@ function Workspace({ me }: { me: Me }) {
   const [clientsPanel, setClientsPanel] = useState<ClientsPanel>({ kind: 'none' });
   const [catalogPanel, setCatalogPanel] = useState<CatalogPanel>({ kind: 'none' });
   const [warehousePanel, setWarehousePanel] = useState<WarehousePanel>({ kind: 'none' });
+  const [ordersPanel, setOrdersPanel] = useState<OrdersPanel>(panelFromHash);
+  // Ссылки «#/orders?id=…» из «Моих дел» и карточки клиента открывают нужный заказ.
+  useEffect(() => {
+    const on = () => {
+      const p = panelFromHash();
+      if (window.location.hash.startsWith('#/orders') && p.kind !== 'none') setOrdersPanel(p);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
   const title = t(`nav.${screen}`);
 
   const action =
@@ -31,6 +42,11 @@ function Workspace({ me }: { me: Me }) {
       <button type="button" className="btn primary" onClick={() => setClientsPanel({ kind: 'create' })}>
         <Icon name="userplus" />
         <span className="lbl">{hasPermission(me, 'clients.all') ? t('clients.add') : t('clients.addRequest')}</span>
+      </button>
+    ) : screen === 'orders' && ordersPanel.kind !== 'new' && ordersPanel.kind !== 'edit' ? (
+      <button type="button" className="btn primary" onClick={() => setOrdersPanel({ kind: 'new', client: null, repeat: null })}>
+        <Icon name="plus" />
+        <span className="lbl">{t('orders.new')}</span>
       </button>
     ) : screen === 'catalog' && hasPermission(me, 'prices.manage') ? (
       <button type="button" className="btn primary" onClick={() => setCatalogPanel({ kind: 'create' })}>
@@ -56,6 +72,7 @@ function Workspace({ me }: { me: Me }) {
     <Shell me={me} screen={screen} go={go} title={title} action={action}>
       {screen === 'home' && <HomeScreen me={me} go={go} />}
       {screen === 'clients' && <ClientsScreen me={me} panel={clientsPanel} setPanel={setClientsPanel} />}
+      {screen === 'orders' && <OrdersScreen me={me} panel={ordersPanel} setPanel={setOrdersPanel} />}
       {screen === 'catalog' && <CatalogScreen me={me} panel={catalogPanel} setPanel={setCatalogPanel} />}
       {screen === 'warehouse' && <WarehouseScreen me={me} panel={warehousePanel} setPanel={setWarehousePanel} />}
       {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}

@@ -14,6 +14,8 @@ import {
   type CreatedUser,
   type TestApp,
 } from './helpers';
+import { addClient } from './clients-helpers';
+import { workshopOrder } from './orders-helpers';
 
 /**
  * Склад-минимум: поступление, наличие, резчик, резервы, выдача, корректировка
@@ -25,6 +27,7 @@ describe('склад-минимум', () => {
   const agents = {} as Record<Role, Agent>;
   const users = {} as Record<Role, CreatedUser>;
   let cutter2: Agent;
+  let clientId: string;
 
   const ctxOf = (u: CreatedUser): AuthContext => ({
     sessionId: 'test',
@@ -46,6 +49,7 @@ describe('склад-минимум', () => {
     }
     const c2 = await createUser(t.pool, 'cutter');
     cutter2 = await loginAs(t.app, c2.login, PASSWORD);
+    clientId = await addClient(agents.chief_manager, users.manager.id);
   });
   afterAll(async () => {
     await t?.close();
@@ -64,7 +68,19 @@ describe('склад-минимум', () => {
       .post(`/api/catalog/products/${p.body.id}/formats`)
       .send(category === 'china_sheets' ? { widthCm: '70', lengthCm: '100', sheetsPerPack: 250 } : { widthCm: '62' })
       .expect(201);
+    await gm()
+      .post(`/api/catalog/products/${p.body.id}/prices`)
+      .send({ formatId: category === 'china_sheets' ? f.body.id : null, basePrice: 15_000, maxDiscount: 500 })
+      .expect(201);
     return { productId: p.body.id as string, formatId: f.body.id as string };
+  }
+
+  /**
+   * Резчик берёт рулон для заказа «Передан в цех» (З6-3). Заказ — 1 лист 62×100 см (0,1 кг резерва).
+   */
+  async function take(a: Agent, unitId: string, g: { productId: string; formatId: string }) {
+    const { lineId } = await workshopOrder(agents.manager, clientId, g);
+    return a.post(`/api/stock/cutter/${unitId}/take`).send({ lineIds: [lineId] });
   }
 
   /** Поступление от главного менеджера: веса рулонов и заводские номера. */
@@ -193,13 +209,14 @@ describe('склад-минимум', () => {
   it('резчик берёт рулон и вводит остаток: тот же номер, история, 0 закрывает рулон (У-2)', async () => {
     const g = await product();
     const [id] = await inStock(g, ['780']);
-    await agents.cutter.post(`/api/stock/cutter/${id}/take`).expect(204);
+    expect((await take(agents.cutter, id!, g)).status).toBe(204);
     await agents.cutter.post(`/api/stock/cutter/${id}/take`).expect(204); // повторное нажатие
-    expect((await row(g))!).toMatchObject({ cuttingKg: '780.0', freeKg: '780.0', availableForSheetsKg: '780.0' });
+    // 0,1 кг — резерв тестового заказа на листы, для которого взят рулон
+    expect((await row(g))!).toMatchObject({ cuttingKg: '780.0', freeKg: '779.9', availableForSheetsKg: '779.9' });
 
     await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '780,1' }).expect(400);
     await cutter2.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '100' }).expect(409);
-    await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '312,4' }).expect(204);
+    await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '312,4' }).expect(200);
 
     const u = (await agents.manager.get(`/api/stock/units/${id}`).expect(200)).body;
     expect(u).toMatchObject({ state: 'free', currentKg: '312.4', initialKg: '780.0' });
@@ -210,8 +227,8 @@ describe('склад-минимум', () => {
     ]);
     expect((await row(g))!.units).toEqual([expect.objectContaining({ weightKg: '312.4', partial: true })]);
 
-    await agents.cutter.post(`/api/stock/cutter/${id}/take`).expect(204);
-    await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '0' }).expect(204);
+    expect((await take(agents.cutter, id!, g)).status).toBe(204);
+    await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '0' }).expect(200);
     expect((await agents.manager.get(`/api/stock/units/${id}`)).body).toMatchObject({ state: 'used_up', currentKg: '0.0' });
     expect(await row(g)).toBeUndefined();
   });
@@ -219,7 +236,11 @@ describe('склад-минимум', () => {
   it('два резчика одновременно берут один рулон — рулон у одного (раздел 4.4)', async () => {
     const g = await product();
     const [id] = await inStock(g, ['650']);
-    const [a, b] = await Promise.all([agents.cutter.post(`/api/stock/cutter/${id}/take`), cutter2.post(`/api/stock/cutter/${id}/take`)]);
+    const { lineId } = await workshopOrder(agents.manager, clientId, g);
+    const [a, b] = await Promise.all([
+      agents.cutter.post(`/api/stock/cutter/${id}/take`).send({ lineIds: [lineId] }),
+      cutter2.post(`/api/stock/cutter/${id}/take`).send({ lineIds: [lineId] }),
+    ]);
     expect([a.status, b.status].sort()).toEqual([204, 409]);
     const view = (await agents.cutter.get('/api/stock/cutter').expect(200)).body;
     const view2 = (await cutter2.get('/api/stock/cutter').expect(200)).body;
@@ -282,9 +303,11 @@ describe('склад-минимум', () => {
 
   it('резчик и менеджер одновременно: один берёт рулон в резку, другой резервирует — выигрывает один', async () => {
     const g = await product();
-    const [id] = await inStock(g, ['500']);
+    // Второй рулон — чтобы резерва тестового заказа на листы хватало и при продаже первого целиком.
+    const [id] = await inStock(g, ['500', '300']);
+    const { lineId } = await workshopOrder(agents.manager, clientId, g);
     const [take, reserve] = await Promise.allSettled([
-      agents.cutter.post(`/api/stock/cutter/${id}/take`).then((r) => (r.status === 204 ? r : Promise.reject(r))),
+      agents.cutter.post(`/api/stock/cutter/${id}/take`).send({ lineIds: [lineId] }).then((r) => (r.status === 204 ? r : Promise.reject(r))),
       svc.reserveUnits(ctxOf(users.manager), { unitIds: [id!], expiresAt: future(), orderRef: null, note: null, idempotencyKey: null }, null),
     ]);
     expect([take.status, reserve.status].filter((s) => s === 'fulfilled')).toHaveLength(1);
@@ -347,8 +370,8 @@ describe('склад-минимум', () => {
     const g = await product();
     const [id] = await inStock(g, ['500']);
     const c = await wh().post('/api/stock/corrections').send({ unitId: id, newKg: '490', reason: 'Сверка' }).expect(201);
-    await agents.cutter.post(`/api/stock/cutter/${id}/take`).expect(204);
-    await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '200' }).expect(204);
+    expect((await take(agents.cutter, id!, g)).status).toBe(204);
+    await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '200' }).expect(200);
     await gm().post(`/api/stock/corrections/${c.body.id}/decide`).send({ confirm: true }).expect(409);
     await gm().post(`/api/stock/corrections/${c.body.id}/decide`).send({ confirm: false, note: 'Рулон уже резали' }).expect(204);
     expect((await gm().get(`/api/stock/units/${id}`)).body.currentKg).toBe('200.0');
@@ -360,7 +383,7 @@ describe('склад-минимум', () => {
     const g = await product();
     const [id] = await inStock(g, ['100']);
     await wh().post('/api/stock/corrections').send({ unitId: id, newKg: '-5', reason: 'Ошибка' }).expect(400);
-    await agents.cutter.post(`/api/stock/cutter/${id}/take`).expect(204);
+    expect((await take(agents.cutter, id!, g)).status).toBe(204);
     await agents.cutter.post(`/api/stock/cutter/${id}/remainder`).send({ remainderKg: '150' }).expect(400);
     await expect(t.pool.query(`update stock_units set current_weight_kg = -1 where id = $1`, [id])).rejects.toThrow(/check/);
   });
@@ -410,10 +433,12 @@ describe('склад-минимум', () => {
   it('много сотрудников одновременно: остатки сходятся с историей каждого рулона', async () => {
     const g = await product();
     const ids = await inStock(g, ['500', '510', '520', '530', '540', '550']);
+    const { lineId } = await workshopOrder(agents.manager, clientId, g);
+    const lineIds = [lineId];
     await Promise.allSettled([
-      agents.cutter.post(`/api/stock/cutter/${ids[0]}/take`),
-      cutter2.post(`/api/stock/cutter/${ids[0]}/take`),
-      cutter2.post(`/api/stock/cutter/${ids[1]}/take`),
+      agents.cutter.post(`/api/stock/cutter/${ids[0]}/take`).send({ lineIds }),
+      cutter2.post(`/api/stock/cutter/${ids[0]}/take`).send({ lineIds }),
+      cutter2.post(`/api/stock/cutter/${ids[1]}/take`).send({ lineIds }),
       svc.reserveUnits(ctxOf(users.manager), { unitIds: [ids[1]!, ids[2]!], expiresAt: future(), orderRef: null, note: null, idempotencyKey: null }, null),
       svc.reserveUnits(ctxOf(users.chief_manager), { unitIds: [ids[2]!, ids[3]!], expiresAt: future(), orderRef: null, note: null, idempotencyKey: null }, null),
       svc.reserveWeight(ctxOf(users.manager), { ...g, weightTenths: 10_000, expiresAt: future(), orderRef: null, note: null, idempotencyKey: null }, null),
@@ -456,7 +481,8 @@ describe('склад-минимум', () => {
     const pu = (await gm().get(`/api/stock/receipts/${pending.body.id}`)).body.groups[0].units[0];
     expect((await a.post(`/api/stock/receipts/${pending.body.id}/confirm`).send({ lines: [{ unitId: pu.id, actualKg: '20' }] })).status).toBe(can.confirm ? 204 : 403);
     expect((await a.post('/api/stock/corrections').send({ unitId: id, newKg: '299', reason: 'Сверка' })).status).toBe(can.adjust ? 201 : 403);
-    expect((await a.post(`/api/stock/cutter/${id}/take`)).status).toBe(can.cut ? 204 : 403);
+    const { lineId } = await workshopOrder(agents.manager, clientId, g);
+    expect((await a.post(`/api/stock/cutter/${id}/take`).send({ lineIds: [lineId] })).status).toBe(can.cut ? 204 : 403);
     const resId = await svc.reserveUnits(ctxOf(users.manager), { unitIds: [pu.id], expiresAt: future(), orderRef: null, note: null, idempotencyKey: null }, null).catch(() => null);
     if (resId) expect((await a.post(`/api/stock/reservations/${resId}/issue`)).status).toBe(can.issue ? 204 : 403);
   });

@@ -3,7 +3,9 @@
  * Вес — с точностью 0,1 кг (В-01). Внутри расчётов — целые десятые доли кг, без плавающей точки.
  */
 
-export const UNIT_STATES = ['pending', 'free', 'reserved', 'cutting', 'issued', 'used_up', 'not_received', 'cancelled'] as const;
+import type { CutterOrderLine } from './orders';
+
+export const UNIT_STATES =['pending', 'free', 'reserved', 'cutting', 'issued', 'used_up', 'not_received', 'cancelled'] as const;
 export type UnitState = (typeof UNIT_STATES)[number];
 
 /** Вес «755,5» / «755.5» / «755» → десятые доли кг (7555). Неверный ввод → null. */
@@ -151,9 +153,11 @@ export interface ReservationView {
   weightKg: string;
   units: Array<{ id: string; number: string; weightKg: string }>;
   orderRef: string | null;
+  orderId: string | null;
   note: string | null;
-  status: 'active' | 'issued' | 'cancelled';
-  expiresAt: string;
+  status: 'active' | 'issued' | 'done' | 'cancelled';
+  /** null — без срока: заказ передан в цех (З6-6). */
+  expiresAt: string | null;
   expired: boolean;
   createdAt: string;
   createdBy: string | null;
@@ -177,6 +181,8 @@ export interface CorrectionView {
 
 /** Экран резчика (У-2): его рулоны в работе и свободные рулоны бумаги по группам. */
 export interface CutterView {
-  mine: Array<{ id: string; number: string; label: string; format: string; weightKg: string; takenAt: string }>;
-  groups: Array<{ productId: string; formatId: string; label: string; format: string; units: UnitChip[] }>;
+  /** Рулоны резчика в работе и заказы, для которых он их взял (З6-3). */
+  mine: Array<{ id: string; number: string; label: string; format: string; weightKg: string; takenAt: string; lines: CutterOrderLine[] }>;
+  /** Форматы, по которым есть заказы «Передан в цех»: свободные рулоны и эти заказы. */
+  groups: Array<{ productId: string; formatId: string; label: string; format: string; units: UnitChip[]; orders: CutterOrderLine[] }>;
 }

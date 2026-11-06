@@ -13,6 +13,9 @@ export function errorText(t: TFunction, err: unknown): string {
     if (err.code === 'TOO_MANY_ATTEMPTS') {
       return t('errors.TOO_MANY_ATTEMPTS', { minutes: Math.max(1, Math.ceil((err.body.retryAfterSec ?? 60) / 60)) });
     }
+    if (err.code === 'NOT_ENOUGH' && err.body.fields?.availableCount !== undefined) {
+      return t('errors.NOT_ENOUGH_COUNT', { count: Number(err.body.fields.availableCount) });
+    }
     if (err.code === 'NOT_ENOUGH') {
       const kg = err.body.fields?.availableKg ?? '0';
       return t('errors.NOT_ENOUGH', { kg: new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(Number(kg)) });

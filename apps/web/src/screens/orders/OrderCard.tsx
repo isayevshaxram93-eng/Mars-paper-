@@ -1,0 +1,419 @@
+import { ORDER_RESERVE_DAYS, parseKg, sumByWeight, tenthsToKg, type OrderEventView, type OrderLineView, type OrderView } from '@mars/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { api } from '../../api';
+import { formatDateTime } from '../../i18n';
+import { Icon } from '../../icons';
+import { ErrorNote } from '../../ui';
+import { Sec } from '../clients/Sections';
+import { fmtKg } from '../stock/StockTab';
+import { Money, OrderFlags, StatusTrack, fmtSum, fmtWeight } from './parts';
+
+function useOrderAction<T>(id: string, fn: (v: T) => Promise<unknown>, after?: () => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['order', id] });
+      await qc.invalidateQueries({ queryKey: ['orders'] });
+      await qc.invalidateQueries({ queryKey: ['ordersAttention'] });
+      await qc.invalidateQueries({ queryKey: ['stock'] });
+      after?.();
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: ['order', id] }),
+  });
+}
+
+/** Поле с причиной и кнопкой подтверждения — вместо отдельного окна (DESIGN.md: опасное действие без окна). */
+function ReasonLine({ label, action, danger, pending, onSubmit, onClose }: { label: string; action: string; danger?: boolean; pending: boolean; onSubmit: (r: string) => void; onClose: () => void }) {
+  const { t } = useTranslation();
+  const [v, setV] = useState('');
+  return (
+    <div className="confirm-line">
+      <div className="inp">
+        <input autoFocus maxLength={300} placeholder={label} aria-label={label} value={v} onChange={(e) => setV(e.target.value)} />
+      </div>
+      <div className="row-btns">
+        <button type="button" className={`btn sm${danger ? ' danger' : ''}`} disabled={v.trim().length < 3 || pending} onClick={() => onSubmit(v.trim())}>
+          {action}
+        </button>
+        <button type="button" className="btn quiet sm" onClick={onClose}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Фактический вес листов (О-2, У-3): сумма пересчитывается сразу, без согласования. */
+function WeighForm({ order, line }: { order: OrderView; line: OrderLineView }) {
+  const { t } = useTranslation();
+  const [v, setV] = useState(line.actualKg ? line.actualKg.replace('.', ',') : '');
+  const w = parseKg(v);
+  const save = useOrderAction(order.id, () => api.weighLine(order.id, line.id, v.trim()));
+  // Тот же расчёт, что на сервере: целые сумы, половина — вверх (Ц4-2).
+  const preview = w !== null && w > 0 ? sumByWeight(tenthsToKg(w), line.price) : null;
+  if (!line.cuts.length) return <p className="muted small">{t('orders.card.weighAfterCut')}</p>;
+  return (
+    <form
+      className="weigh"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (w) save.mutate(undefined);
+      }}
+      noValidate
+    >
+      <div className="fld">
+        <label htmlFor={`w-${line.id}`}>{line.actualKg ? t('orders.card.fixWeight') : t('orders.card.actualWeight')}</label>
+        <div className="inp short">
+          <input id={`w-${line.id}`} className="wu" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} />
+          <span className="u">{t('stock.kg')}</span>
+        </div>
+      </div>
+      {preview !== null && (
+        <span className="muted small weigh-sum">
+          {t('orders.card.willBe')} <Money value={preview} />
+        </span>
+      )}
+      <button type="submit" className="btn sm" disabled={!w || save.isPending}>
+        {t('common.save')}
+      </button>
+      <ErrorNote error={save.error} />
+    </form>
+  );
+}
+
+function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
+  const { t, i18n } = useTranslation();
+  const unit = l.priceUnit === 'pack' ? t('orders.perPack') : t('orders.perKg');
+  const what =
+    l.kind === 'sheets'
+      ? `${l.sheetWidthCm}×${l.sheetLengthCm} ${t('catalog.cm')} · ${t('orders.sheetsN', { count: l.sheets ?? 0, n: fmtSum(l.sheets ?? 0) })}`
+      : l.units.length
+        ? l.units.map((u) => `${u.number} (${fmtKg(u.weightKg)})`).join(', ')
+        : t('orders.pcsN', { count: l.unitCount ?? 0 });
+  return (
+    <li className="oitem">
+      <div className="oitem-h">
+        <div>
+          <b>
+            {l.label} · {l.format}
+          </b>
+          <span className="cl">
+            {t(`orders.kinds.${l.kind}`)} · {what}
+            {l.pick === 'auto' ? ` · ${t('orders.card.autoPick')}` : ''}
+          </span>
+        </div>
+        <span className="num">
+          <Money value={l.sum} />
+        </span>
+      </div>
+      <dl className="ocalc">
+        {l.kind === 'sheets' && (
+          <div>
+            <dt>{t('orders.card.theoretical')}</dt>
+            <dd>
+              {fmtWeight(l.theoreticalKg!)} {t('stock.kg')}
+            </dd>
+          </div>
+        )}
+        {l.kind === 'sheets' && (
+          <div>
+            <dt>{t('orders.card.actual')}</dt>
+            <dd>{l.actualKg ? `${fmtKg(l.actualKg)} ${t('stock.kg')}` : '—'}</dd>
+          </div>
+        )}
+        {l.kind === 'rolls' && (
+          <div>
+            <dt>{t('orders.card.weight')}</dt>
+            <dd>
+              {fmtKg(l.weightKg ?? 0)} {t('stock.kg')}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('orders.card.price')}</dt>
+          <dd>
+            {fmtSum(l.price)} <span className="unit">{unit}</span>
+            {l.discount > 0 && <span className="cl"> {t('orders.card.discount', { d: fmtSum(l.discount) })}</span>}
+          </dd>
+        </div>
+        {l.state === 'open' && (
+          <div>
+            <dt>{t('orders.card.reserved')}</dt>
+            <dd>
+              {fmtKg(l.reservedKg)} {t('stock.kg')}
+            </dd>
+          </div>
+        )}
+      </dl>
+      {l.state === 'issued' && (
+        <span className="badge ok">
+          <i aria-hidden="true" />
+          {t('orders.card.issuedAt', { date: formatDateTime(l.issuedAt!, i18n.language) })}
+        </span>
+      )}
+      {l.needsApproval && order.approval !== 'none' && (
+        <span className="cl">{t('orders.card.belowFloor', { floor: fmtSum(l.floor) })}</span>
+      )}
+      {l.shortageKg && (
+        <p className="err">
+          <Icon name="alert" />
+          {t('orders.card.shortage', { kg: fmtKg(l.shortageKg) })}
+        </p>
+      )}
+      {l.cuts.length > 0 && (
+        <ul className="cuts">
+          {l.cuts.map((c, i) => (
+            <li key={i}>
+              {c.returnedAt
+                ? t('orders.card.cutDone', { unit: c.unitNumber, used: fmtKg(c.usedKg!), share: fmtKg(c.shareKg!), cutter: c.cutter ?? '' })
+                : t('orders.card.cutOpen', { unit: c.unitNumber, cutter: c.cutter ?? '', date: formatDateTime(c.takenAt, i18n.language) })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {l.kind === 'sheets' && l.state === 'open' && order.can.weigh && <WeighForm order={order} line={l} />}
+      {l.weighedAt && (
+        <span className="cl">{t('orders.card.weighedBy', { who: l.weighedBy ?? '', date: formatDateTime(l.weighedAt, i18n.language) })}</span>
+      )}
+    </li>
+  );
+}
+
+/** История заказа словами (№84, У-3): кто, когда, что изменил. */
+function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>) => string): string {
+  const d = e.data as Record<string, unknown>;
+  const s = (v: unknown) => fmtSum(Number(v ?? 0));
+  switch (e.type) {
+    case 'created':
+      return t('orders.ev.created', { total: s(d.total) });
+    case 'updated':
+      return t('orders.ev.updated', { before: s(d.totalBefore), total: s(d.total) });
+    case 'weighed':
+      return t('orders.ev.weighed', { kg: fmtKg(String(d.actual)), before: s(d.totalBefore), total: s(d.total) });
+    case 'cut_taken':
+      return t('orders.ev.cutTaken', { unit: d.unit, kg: fmtKg(String(d.kg)) });
+    case 'cut_returned':
+      return t('orders.ev.cutReturned', { unit: d.unit, before: fmtKg(String(d.before)), remainder: fmtKg(String(d.remainder)), used: fmtKg(String(d.used)), share: fmtKg(String(d.share)) });
+    case 'approval_decided':
+      return d.approve ? t('orders.ev.approved', { note: d.note ?? '' }) : t('orders.ev.rejected', { note: d.note ?? '' });
+    case 'change_requested':
+      return t('orders.ev.changeRequested', { reason: d.reason });
+    case 'change_decided':
+      return t(`orders.ev.change_${String(d.decision)}`);
+    case 'unit_swapped':
+      return t('orders.ev.swapped', { from: d.from, to: d.to, before: s(d.sumBefore), sum: s(d.sum) });
+    case 'issued':
+      return d.complete ? t('orders.ev.issuedAll') : t('orders.ev.issuedPart');
+    case 'cancelled':
+      return t('orders.ev.cancelled', { reason: d.reason });
+    case 'extended':
+    case 'from_workshop':
+    case 'to_workshop':
+      return t(`orders.ev.${e.type}`);
+    default:
+      return e.type;
+  }
+}
+
+/**
+ * Карточка заказа: паспорт (номер, клиент, итог), дорожка статуса, позиции с весом и резервом,
+ * согласования, история. Кнопки — только те, что разрешены этому сотруднику (раздел 8 ТЗ).
+ */
+export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack: () => void; onEdit: (o: OrderView) => void; onRepeat: (o: OrderView) => void }) {
+  const { t, i18n } = useTranslation();
+  const q = useQuery({ queryKey: ['order', id], queryFn: ({ signal }) => api.order(id, signal), refetchInterval: 30_000 });
+  const [mode, setMode] = useState<'none' | 'cancel' | 'change' | 'reject' | 'approve'>('none');
+  const close = () => setMode('none');
+  const toWorkshop = useOrderAction(id, () => api.toWorkshop(id));
+  const fromWorkshop = useOrderAction(id, () => api.fromWorkshop(id));
+  const cancel = useOrderAction(id, (r: string) => api.cancelOrder(id, r), close);
+  const change = useOrderAction(id, (r: string) => api.requestChange(id, r), close);
+  const decide = useOrderAction(id, (v: { approve: boolean; note: string | null }) => api.decidePrice(id, v.approve, v.note), close);
+  const decideChange = useOrderAction(id, (v: 'return' | 'cancel' | 'reject') => api.decideChange(id, v, null));
+  const extend = useOrderAction(id, (d: number) => api.extendOrder(id, d));
+  const o = q.data;
+  if (!o) {
+    return (
+      <section className="panel">
+        <div className="pb">{q.isError ? <ErrorNote error={q.error} /> : <p className="muted">{t('common.loading')}</p>}</div>
+      </section>
+    );
+  }
+  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error;
+  const shortage = o.lines.some((l) => l.shortageKg);
+  return (
+    <section className="panel ocard" aria-labelledby="oc-title">
+      <div className="pass opass">
+        <button type="button" className="btn quiet sm back" onClick={onBack}>
+          <Icon name="back" />
+          {t('orders.back')}
+        </button>
+        <div className="opass-top">
+          <div>
+            <h2 id="oc-title">{o.number}</h2>
+            <div className="cl">
+              {o.clientName} · {t('orders.card.manager', { name: o.managerName ?? '—' })} · {formatDateTime(o.createdAt, i18n.language)}
+            </div>
+          </div>
+          <div className="key">
+            <div className="cl">{o.lines.some((l) => l.kind === 'sheets' && !l.actualKg) ? t('orders.card.totalPreliminary') : t('orders.card.total')}</div>
+            <div className="vl">
+              {fmtSum(o.total)}
+              <span className="unit">{t('orders.sum')}</span>
+            </div>
+          </div>
+        </div>
+        <div className="pass-line">
+          <StatusTrack status={o.status} />
+          <OrderFlags urgent={o.urgent} approval={o.approval} expired={o.reserveExpired} shortage={shortage} />
+        </div>
+        <div className="row-btns">
+          {o.can.toWorkshop && (
+            <button type="button" className="btn" disabled={toWorkshop.isPending} onClick={() => toWorkshop.mutate(undefined)}>
+              <Icon name="roll" />
+              {t('orders.card.toWorkshop')}
+            </button>
+          )}
+          {o.can.edit && (
+            <button type="button" className="btn" onClick={() => onEdit(o)}>
+              <Icon name="edit" />
+              {t('orders.card.edit')}
+            </button>
+          )}
+          {o.can.returnFromWorkshop && (
+            <button type="button" className="btn" disabled={fromWorkshop.isPending} onClick={() => fromWorkshop.mutate(undefined)}>
+              <Icon name="back" />
+              {t('orders.card.fromWorkshop')}
+            </button>
+          )}
+          {o.can.requestChange && mode === 'none' && (
+            <button type="button" className="btn" onClick={() => setMode('change')}>
+              <Icon name="edit" />
+              {t('orders.card.requestChange')}
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => onRepeat(o)}>
+            <Icon name="repeat" />
+            {t('orders.card.repeat')}
+          </button>
+          {o.can.cancel && mode === 'none' && (
+            <button type="button" className="btn danger" onClick={() => setMode('cancel')}>
+              {t('orders.card.cancel')}
+            </button>
+          )}
+        </div>
+        {mode === 'cancel' && (
+          <ReasonLine label={t('orders.card.cancelReason')} action={t('orders.card.cancel')} danger pending={cancel.isPending} onSubmit={(r) => cancel.mutate(r)} onClose={close} />
+        )}
+        {mode === 'change' && (
+          <ReasonLine label={t('orders.card.changeReason')} action={t('orders.card.send')} pending={change.isPending} onSubmit={(r) => change.mutate(r)} onClose={close} />
+        )}
+        <ErrorNote error={err} />
+        {o.status === 'cancelled' && o.cancelReason && <p className="cl">{t('orders.card.cancelledWhy', { reason: o.cancelReason })}</p>}
+      </div>
+
+      {o.approval === 'pending' && (
+        <Sec title={t('orders.card.approvalTitle')}>
+          <p className="muted small">{t('orders.card.approvalLead')}</p>
+          {o.can.decide ? (
+            mode === 'reject' ? (
+              <ReasonLine label={t('orders.card.rejectReason')} action={t('orders.card.reject')} danger pending={decide.isPending} onSubmit={(r) => decide.mutate({ approve: false, note: r })} onClose={close} />
+            ) : (
+              <div className="row-btns">
+                <button type="button" className="btn" disabled={decide.isPending} onClick={() => decide.mutate({ approve: true, note: null })}>
+                  <Icon name="check" />
+                  {t('orders.card.approve')}
+                </button>
+                <button type="button" className="btn danger" onClick={() => setMode('reject')}>
+                  {t('orders.card.reject')}
+                </button>
+              </div>
+            )
+          ) : (
+            <p className="cl">{t('orders.card.waitApproval')}</p>
+          )}
+        </Sec>
+      )}
+      {o.approval === 'rejected' && (
+        <Sec title={t('orders.card.rejectedTitle')}>
+          <p className="err">
+            <Icon name="alert" />
+            {t('orders.card.rejectedLead', { note: o.approvalNote ?? '—' })}
+          </p>
+        </Sec>
+      )}
+      {o.changeRequest && (
+        <Sec title={t('orders.card.changeTitle')}>
+          <p>{t('orders.card.changeLine', { who: o.changeRequest.by ?? '', reason: o.changeRequest.reason })}</p>
+          {o.can.decide ? (
+            <div className="row-btns">
+              {o.can.returnFromWorkshop && (
+                <button type="button" className="btn" disabled={decideChange.isPending} onClick={() => decideChange.mutate('return')}>
+                  {t('orders.card.decideReturn')}
+                </button>
+              )}
+              <button type="button" className="btn danger" disabled={decideChange.isPending} onClick={() => decideChange.mutate('cancel')}>
+                {t('orders.card.decideCancel')}
+              </button>
+              <button type="button" className="btn quiet" disabled={decideChange.isPending} onClick={() => decideChange.mutate('reject')}>
+                {t('orders.card.decideReject')}
+              </button>
+            </div>
+          ) : (
+            <p className="cl">{t('orders.card.waitApproval')}</p>
+          )}
+          {o.can.decide && !o.can.returnFromWorkshop && <p className="muted small">{t('orders.card.cutStarted')}</p>}
+        </Sec>
+      )}
+
+      <Sec title={t('orders.card.lines')}>
+        <ul className="olines">
+          {o.lines.map((l) => (
+            <LineRow key={l.id} order={o} l={l} />
+          ))}
+        </ul>
+      </Sec>
+
+      <Sec title={t('orders.card.reserveTitle')}>
+        {o.status === 'cancelled' || o.status === 'issued' ? (
+          <p className="cl">{t('orders.card.noReserve')}</p>
+        ) : o.reserveUntil ? (
+          <p className={o.reserveExpired ? 'err' : 'cl'}>
+            {o.reserveExpired && <Icon name="clock" />}
+            {o.reserveExpired ? t('orders.reserve.expired', { date: formatDateTime(o.reserveUntil, i18n.language) }) : t('orders.reserve.until', { date: formatDateTime(o.reserveUntil, i18n.language) })}
+          </p>
+        ) : (
+          <p className="cl">{t('orders.reserve.noTerm')}</p>
+        )}
+        {o.can.extend && (
+          <div className="row-btns">
+            <span className="cl ext-label">{t('warehouse.issue.extendLabel')}</span>
+            {ORDER_RESERVE_DAYS.map((d) => (
+              <button key={d} type="button" className="btn quiet sm" disabled={extend.isPending} onClick={() => extend.mutate(d)}>
+                {t('orders.days', { count: d })}
+              </button>
+            ))}
+            <span className="cl">{t('orders.reserve.fromNow')}</span>
+          </div>
+        )}
+        {o.note && <p className="cl">{t('orders.card.note', { note: o.note })}</p>}
+      </Sec>
+
+      <Sec title={t('orders.card.history')}>
+        <ul className="items">
+          {o.events.map((e) => (
+            <li key={e.id} className="item">
+              <div className="item-main">
+                <span>{eventText(e, t)}</span>
+                <span className="cl">{[formatDateTime(e.at, i18n.language), e.by].filter(Boolean).join(' · ')}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Sec>
+    </section>
+  );
+}

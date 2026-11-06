@@ -66,6 +66,7 @@ const ConfirmBody = z.object({
 const StatusQuery = z.object({ status: z.enum(['awaiting', 'done']).default('awaiting') });
 const StockQuery = z.object({ category: z.enum(CATEGORIES).optional() });
 const RemainderBody = z.object({ remainderKg: weightOrZero });
+const TakeBody = z.object({ lineIds: z.array(uuid).max(20).default([]) });
 const CorrectionBody = z.object({ unitId: uuid, newKg: weightOrZero, reason: z.string().trim().min(3).max(300) });
 const DecideBody = z.object({ confirm: z.boolean(), note: z.string().trim().max(300).nullish().transform((v) => v || null) });
 const ExtendBody = z.object({ expiresAt: z.coerce.date().refine((d) => d.getTime() > Date.now(), 'future') });
@@ -163,15 +164,15 @@ export class StockController {
   @Post('cutter/:id/take')
   @RequirePermission('cutting.work')
   @HttpCode(204)
-  async take(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @ClientIp() ip: string | null) {
-    await this.stock.takeRoll(ctx, id, ip);
+  async take(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.stock.takeRoll(ctx, id, parseBody(TakeBody, body ?? {}).lineIds, ip);
   }
 
   @Post('cutter/:id/remainder')
   @RequirePermission('cutting.work')
-  @HttpCode(204)
-  async remainder(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
-    await this.stock.returnRemainder(ctx, id, parseBody(RemainderBody, body).remainderKg, ip);
+  @HttpCode(200)
+  remainder(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    return this.stock.returnRemainder(ctx, id, parseBody(RemainderBody, body).remainderKg, ip);
   }
 
   // ---------- Резервы и выдача ----------

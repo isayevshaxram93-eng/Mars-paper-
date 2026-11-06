@@ -154,11 +154,14 @@ export const reservations = pgTable(
       .references(() => productFormats.id),
     /** Вес под листы; для резерва рулонами — пусто. */
     weightKg: numeric('weight_kg', { precision: 12, scale: 1 }),
-    /** Позиция будущего заказа (Шаг 6). */
+    /** Номер заказа для показа на складе. */
     orderRef: text('order_ref'),
+    /** Заказ, которому принадлежит резерв (Шаг 6). */
+    orderId: uuid('order_id'),
     note: text('note'),
     status: text('status').notNull().default('active'),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    /** Срок резерва; пусто — без срока: заказ передан в цех (З6-6). */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     idempotencyKey: text('idempotency_key'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: uuid('created_by').references(() => users.id),
@@ -169,9 +172,10 @@ export const reservations = pgTable(
   (t) => [
     uniqueIndex('reservations_idempotency_key').on(t.idempotencyKey),
     index('reservations_group_idx').on(t.productId, t.formatId, t.status),
+    index('reservations_order_idx').on(t.orderId),
     check('reservations_kind_check', sql`${t.kind} in ('units', 'weight')`),
-    check('reservations_status_check', sql`${t.status} in ('active', 'issued', 'cancelled')`),
-    check('reservations_weight_check', sql`(${t.kind} = 'weight') = (${t.weightKg} is not null) and (${t.weightKg} is null or ${t.weightKg} > 0)`),
+    check('reservations_status_check', sql`${t.status} in ('active', 'issued', 'done', 'cancelled')`),
+    check('reservations_weight_check', sql`(${t.kind} = 'weight') = (${t.weightKg} is not null) and (${t.weightKg} is null or ${t.weightKg} >= 0)`),
   ],
 );
 

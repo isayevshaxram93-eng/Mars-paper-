@@ -1107,3 +1107,30 @@ td.cl {
     padding: 20px 16px;
   }
 }
+
+/* Профиль на телефоне — значок сотрудника в верхней строке, когда внизу 4 раздела. */
+.me-m {
+  display: none;
+}
+@media (max-width: 760px) {
+  .me-m {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border-radius: 50%;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .me-m .ava {
+    width: 36px;
+    height: 36px;
+    background: var(--tint);
+    color: var(--brand);
+  }
+  .me-m[aria-current='page'] .ava {
+    background: var(--action);
+    color: #fff;
+  }
+}

@@ -7,18 +7,23 @@ import { LangSwitch, initials } from './ui';
 export const NAV: Array<{ screen: Screen; icon: IconName }> = [
   { screen: 'home', icon: 'home' },
   { screen: 'clients', icon: 'users' },
+  { screen: 'orders', icon: 'orders' },
   { screen: 'catalog', icon: 'roll' },
   { screen: 'warehouse', icon: 'truck' },
   { screen: 'staff', icon: 'badge' },
   { screen: 'journal', icon: 'file' },
 ];
 
-/** На телефоне в нижней навигации не больше 4 пунктов (DESIGN.md): 3 раздела и профиль. */
-export const PHONE_NAV_LIMIT = 3;
+/**
+ * На телефоне в нижней навигации не больше 4 пунктов (DESIGN.md). Если разделов 4 и больше,
+ * внизу — первые 4 раздела (как в прототипе: Мои дела, Клиенты, Заказы, Наличие),
+ * а профиль открывается значком сотрудника в верхней строке.
+ */
+export const PHONE_NAV_LIMIT = 4;
 
 function parseHash(): Screen {
   const s = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-  return s === 'clients' || s === 'catalog' || s === 'warehouse' || s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
+  return s === 'clients' || s === 'orders' || s === 'catalog' || s === 'warehouse' || s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
 }
 
 /** Текущий раздел из адреса (#/staff). Недоступный раздел открывает «Мои дела». */
@@ -60,6 +65,7 @@ export function Shell({
 }) {
   const { t } = useTranslation();
   const items = NAV.filter((n) => canOpenScreen(me, n.screen));
+  const phoneProfileTop = items.length >= PHONE_NAV_LIMIT;
   const link = (s: Screen) => ({
     href: s === 'home' ? '#/' : `#/${s}`,
     'aria-current': screen === s ? ('page' as const) : undefined,
@@ -103,12 +109,19 @@ export function Shell({
           <h1>{title}</h1>
           {action}
           <LangSwitch className="lang-m" me={me} />
+          {phoneProfileTop && (
+            <a className="me-m" {...link('profile')} aria-label={t('nav.profile')} title={t('nav.profile')}>
+              <span className="ava" aria-hidden="true">
+                {initials(me.fullName)}
+              </span>
+            </a>
+          )}
         </header>
         <div className="content">{children}</div>
       </main>
 
       <nav className="bnav" aria-label={t('nav.label')}>
-        {[...items.slice(0, PHONE_NAV_LIMIT), { screen: 'profile' as const, icon: 'user' as const }].map((n) => (
+        {(phoneProfileTop ? items.slice(0, PHONE_NAV_LIMIT) : [...items, { screen: 'profile' as const, icon: 'user' as const }]).map((n) => (
           <a key={n.screen} {...link(n.screen)}>
             <Icon name={n.icon} />
             <span>{t(`nav.${n.screen}`)}</span>

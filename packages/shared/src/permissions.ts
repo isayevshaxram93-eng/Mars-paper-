@@ -156,6 +156,7 @@ export const ASSIGNABLE_ROLES: readonly Role[] = [
 export const SCREENS = {
   home: null,
   clients: ['clients.all', 'clients.own'],
+  orders: ['orders.all', 'orders.own'],
   catalog: ['stock.view'],
   warehouse: ['receiving.enter', 'receiving.confirm', 'issue.goods', 'stock_adjust.enter', 'stock_adjust.confirm'],
   cutter: ['cutting.work'],

@@ -1,4 +1,4 @@
-import { formatPhone, type ClientCard as Card, type ManagerRef } from '@mars/shared';
+import { formatPhone, type ClientCard as Card, type ManagerRef, type Me } from '@mars/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +7,7 @@ import { formatDateTime } from '../../i18n';
 import { Icon } from '../../icons';
 import { ErrorNote, Field } from '../../ui';
 import { ClientForm } from './ClientForm';
+import { ClientOrders } from '../orders/ClientOrders';
 import { BranchesSection, CallsSection, ContactsSection, DriversSection, Sec, useCardMutation } from './Sections';
 
 function ManagerSelect({ id, value, onChange, managers, empty }: {
@@ -135,11 +136,13 @@ function Transfer({ card, managers, onClose }: { card: Card; managers: ManagerRe
  * филиалы, водители, разговоры и (с шагом «Заказы») история покупок.
  */
 export function ClientCardView({
+  me,
   id,
   managers,
   onBack,
   onOpen,
 }: {
+  me: Me;
   id: string;
   managers: ManagerRef[];
   onBack: () => void;
@@ -270,9 +273,11 @@ export function ClientCardView({
       <DriversSection card={c} canWork={workAllowed && c.status !== 'rejected'} />
       {c.status === 'active' && <CallsSection card={c} canWork={workAllowed} />}
 
-      <Sec title={t('clients.orders.title')}>
-        <p className="muted small">{t('clients.orders.soon')}</p>
-      </Sec>
+      {c.status === 'active' && (
+        <Sec title={t('clients.orders.title')}>
+          <ClientOrders me={me} clientId={c.id} canOrder={c.canOrder} />
+        </Sec>
+      )}
 
       {c.assignments.length > 0 && (
         <Sec title={t('clients.transfer.history')}>

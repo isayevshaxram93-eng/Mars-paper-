@@ -132,5 +132,17 @@ export const AUDIT_ACTIONS = [
   'stock.correction_requested',
   'stock.correction_confirmed',
   'stock.correction_rejected',
+  'order.created',
+  'order.updated',
+  'order.cancelled',
+  'order.to_workshop',
+  'order.from_workshop',
+  'order.weighed',
+  'order.approval_decided',
+  'order.change_requested',
+  'order.change_decided',
+  'order.extended',
+  'order.unit_swapped',
+  'order.issued',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

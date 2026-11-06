@@ -5,6 +5,10 @@ import type {
   ApiErrorBody,
   CorrectionView,
   CutterView,
+  LineKind,
+  OrderRow,
+  OrdersAttention,
+  OrderView,
   ReceiptView,
   ReservationView,
   StockRow,
@@ -213,12 +217,35 @@ export const api = {
   confirmReceipt: (id: string, lines: Array<{ unitId: string; actualKg: string | null }>) =>
     call<void>('POST', `/stock/receipts/${id}/confirm`, { lines }),
   cutter: (signal?: AbortSignal) => call<CutterView>('GET', '/stock/cutter', undefined, signal),
-  takeRoll: (id: string) => call<void>('POST', `/stock/cutter/${id}/take`),
-  returnRemainder: (id: string, remainderKg: string) => call<void>('POST', `/stock/cutter/${id}/remainder`, { remainderKg }),
+  takeRoll: (id: string, lineIds: string[]) => call<void>('POST', `/stock/cutter/${id}/take`, { lineIds }),
+  returnRemainder: (id: string, remainderKg: string) =>
+    call<{ usedKg: string; extraKg: string }>('POST', `/stock/cutter/${id}/remainder`, { remainderKg }),
   reservations: (signal?: AbortSignal) => call<ReservationView[]>('GET', '/stock/reservations', undefined, signal),
   issueReservation: (id: string) => call<void>('POST', `/stock/reservations/${id}/issue`),
   extendReservation: (id: string, expiresAt: string) => call<void>('POST', `/stock/reservations/${id}/extend`, { expiresAt }),
   cancelReservation: (id: string, reason: string) => call<void>('POST', `/stock/reservations/${id}/cancel`, { reason }),
+  // ---------- Заказы (Шаг 6) ----------
+  orders: (params: { tab: OrdersTab; q?: string; clientId?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ tab: params.tab, ...(params.q ? { q: params.q } : {}), ...(params.clientId ? { clientId: params.clientId } : {}) });
+    return call<OrderRow[]>('GET', `/orders?${qs}`, undefined, signal);
+  },
+  order: (id: string, signal?: AbortSignal) => call<OrderView>('GET', `/orders/${id}`, undefined, signal),
+  ordersAttention: (signal?: AbortSignal) => call<OrdersAttention>('GET', '/orders/attention', undefined, signal),
+  createOrder: (body: OrderBody & { clientId: string; idempotencyKey: string }) => call<{ id: string }>('POST', '/orders', body),
+  updateOrder: (id: string, body: OrderBody & { version: number }) => call<void>('PUT', `/orders/${id}`, body),
+  cancelOrder: (id: string, reason: string) => call<void>('POST', `/orders/${id}/cancel`, { reason }),
+  toWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop`),
+  fromWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop/return`),
+  weighLine: (id: string, lineId: string, actualKg: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/weight`, { actualKg }),
+  decidePrice: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/approval`, { approve, note }),
+  requestChange: (id: string, reason: string) => call<void>('POST', `/orders/${id}/change-request`, { reason }),
+  decideChange: (id: string, decision: 'return' | 'cancel' | 'reject', note: string | null) =>
+    call<void>('POST', `/orders/${id}/change-request/decide`, { decision, note }),
+  extendOrder: (id: string, days: number) => call<void>('POST', `/orders/${id}/extend`, { days }),
+  ordersToIssue: (signal?: AbortSignal) => call<IssueOrder[]>('GET', '/orders/issue', undefined, signal),
+  swapUnit: (id: string, lineId: string, fromUnitId: string, toUnitId: string) =>
+    call<void>('POST', `/orders/${id}/lines/${lineId}/swap`, { fromUnitId, toUnitId }),
+  issueOrder: (id: string, lineIds: string[]) => call<void>('POST', `/orders/${id}/issue`, { lineIds }),
   corrections: (status: 'awaiting' | 'done', signal?: AbortSignal) =>
     call<CorrectionView[]>('GET', `/stock/corrections?status=${status}`, undefined, signal),
   requestCorrection: (body: { unitId: string; newKg: string; reason: string }) => call<{ id: string }>('POST', '/stock/corrections', body),
@@ -253,4 +280,49 @@ export interface DriverFields {
   fullName: string;
   phone: string | null;
   vehiclePlate: string | null;
+}
+
+export type OrdersTab = 'active' | 'ready' | 'done' | 'cancelled' | 'all';
+
+/** Позиция заказа для сохранения. */
+export interface LineBody {
+  id?: string | null;
+  kind: LineKind;
+  productId: string;
+  formatId: string;
+  unitIds?: string[] | null;
+  count?: number | null;
+  sheetWidthCm?: string | null;
+  sheetLengthCm?: string | null;
+  sheets?: number | null;
+  discount: number;
+}
+export interface OrderBody {
+  urgent: boolean;
+  note: string | null;
+  reserveDays: number;
+  lines: LineBody[];
+}
+
+/** Заказ к выдаче — для склада, без денег. */
+export interface IssueOrder {
+  id: string;
+  number: string;
+  status: 'ready' | 'partially_issued';
+  urgent: boolean;
+  clientName: string;
+  managerName: string | null;
+  lines: Array<{
+    id: string;
+    kind: LineKind;
+    label: string;
+    format: string;
+    units: Array<{ id: string; number: string; weightKg: string; state: string }>;
+    sheet: string | null;
+    sheets: number | null;
+    weightKg: string | null;
+    state: 'open' | 'issued' | 'cancelled';
+    productId: string;
+    formatId: string;
+  }>;
 }
