@@ -1,4 +1,4 @@
-import { ROLES, type Role } from '@mars/shared';
+import { ROLES, type Role, sheetsWeightRaw, sumSheets } from '@mars/shared';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
@@ -119,11 +119,12 @@ describe('заказы', () => {
     const v = await order(o.body.id);
     const [sh, pk, lr] = v.lines;
     // 62 × 104 см, 230 г/м², 5 000 листов = 741,520 кг; резерв 741,5 кг
-    expect(sh).toMatchObject({ kind: 'sheets', theoreticalKg: '741.520', reservedKg: '741.5', sum: 10_900_344 });
+    // Л-1: к оплате 741,52 × 1,0075 = 747,081 кг; 747,0814 × 14 700 = 10 982 096,6 → 10 982 097 сум
+    expect(sh).toMatchObject({ kind: 'sheets', theoreticalKg: '741.520', billedKg: '747.081', billedSheets: 5000, factState: 'none', reservedKg: '741.5', sum: 10_982_097 });
     expect(pk).toMatchObject({ kind: 'packs', unitCount: 2, price: 305_000, sum: 610_000, needsApproval: false });
     expect(packs).toContain(pk.units[0].id);
     expect(lr).toMatchObject({ pick: 'manual', weightKg: '35.4', sum: 1_416_000 });
-    expect(v.total).toBe(10_900_344 + 610_000 + 1_416_000);
+    expect(v.total).toBe(10_982_097 + 610_000 + 1_416_000);
     expect(v.status).toBe('placed'); // есть листы — ждут передачи в цех
     expect((await row(paper))!).toMatchObject({ reservedWeightKg: '741.5', availableForSheetsKg: '1008.5' });
     // Неверный срок резерва — только 1, 3 или 7 дней (З6-1)
@@ -307,14 +308,15 @@ describe('заказы', () => {
     expect((await order(a.id)).lines[0].shortageKg).toBeNull();
     await place({ lines: [sheetsLine(g, 10)] }).expect(409);
     await place({ lines: [{ kind: 'rolls', ...g, count: 1 }] }).expect(409);
-    // Менеджер вводит фактический вес листов А: сумма пересчитана, резерв окончательно закрыт
+    // Резчик вводит вес и количество листов А (Л-5): 3550 листов в допуске ±100 — сумма по факту (Л-6)
     const before = await order(a.id);
-    await mgr().post(`/api/orders/${a.id}/lines/${a.lineId}/weight`).send({ actualKg: '498,7' }).expect(204);
+    const want = sumSheets(sheetsWeightRaw('62', '100', 230, 3550), 15_000);
+    await cut().post(`/api/orders/${a.id}/lines/${a.lineId}/fact`).send({ actualKg: '509,5', actualSheets: 3550 }).expect(200);
     const after = await order(a.id);
     expect(after.status).toBe('ready');
-    expect(after.lines[0]).toMatchObject({ actualKg: '498.7', sum: 7_480_500 });
+    expect(after.lines[0]).toMatchObject({ actualKg: '509.5', actualSheets: 3550, billedSheets: 3550, factState: 'ok', sum: want });
     expect(after.total).not.toBe(before.total);
-    expect(after.events[0]).toMatchObject({ type: 'weighed', data: { actual: '498.7', sumBefore: before.lines[0].sum, sum: 7_480_500 } });
+    expect(after.events[0]).toMatchObject({ type: 'fact', data: { kg: '509.5', sheets: 3550, state: 'ok', sumBefore: before.lines[0].sum, sum: want } });
     expect(after.lines[0].cuts[0]).toMatchObject({ usedKg: '505.0', shareKg: '500.0' });
     expect(await hold(a.lineId)).toMatchObject({ status: 'done' });
     // Итог: бумага списана один раз — только с рулона
@@ -329,8 +331,8 @@ describe('заказы', () => {
     const c = await workshop(g, 2805); // 400,0 кг
     await take(roll!, [c.lineId]).expect(204);
     expect((await row(g))!.availableForSheetsKg).toBe('600.0');
-    // Менеджер ввёл 402 кг, пока рулон ещё в резке: резерв = 402 кг (временное списание)
-    await mgr().post(`/api/orders/${c.id}/lines/${c.lineId}/weight`).send({ actualKg: '402' }).expect(204);
+    // Резчик ввёл 402 кг, пока рулон ещё в резке: резерв = 402 кг (временное списание)
+    await cut().post(`/api/orders/${c.id}/lines/${c.lineId}/fact`).send({ actualKg: '402', actualSheets: 2805 }).expect(200);
     expect(await hold(c.lineId)).toMatchObject({ kg: '402.0', status: 'active' });
     expect((await row(g))!.availableForSheetsKg).toBe('598.0');
     // Резчик вводит остаток 590: расход 410 кг; резерв снят, остаток = 590
@@ -352,7 +354,7 @@ describe('заказы', () => {
     expect(await hold(d.lineId)).toMatchObject({ kg: '0.0' });
     expect(await hold(e.lineId)).toMatchObject({ kg: '0.0' });
     // Вес вводят после остатка — резерв не возвращается
-    await mgr().post(`/api/orders/${d.id}/lines/${d.lineId}/weight`).send({ actualKg: '205' }).expect(204);
+    await cut().post(`/api/orders/${d.id}/lines/${d.lineId}/fact`).send({ actualKg: '201.5', actualSheets: 1403 }).expect(200);
     expect(await hold(d.lineId)).toMatchObject({ status: 'done' });
     // Один заказ из двух рулонов: первый рулон закончился посередине
     await take(r2!, [f.lineId]).expect(204);
@@ -405,7 +407,7 @@ describe('заказы', () => {
     const o = await workshop(g, 1000); // 142,6 кг
     await take(roll!, [o.lineId]).expect(204);
     await remainder(roll!, '355').expect(200);
-    await mgr().post(`/api/orders/${o.id}/lines/${o.lineId}/weight`).send({ actualKg: '143' }).expect(204);
+    await cut().post(`/api/orders/${o.id}/lines/${o.lineId}/fact`).send({ actualKg: '143', actualSheets: 1000 }).expect(200);
     const v = await order(o.id, mgr());
     expect(v.status).toBe('ready');
     expect(v.can).toMatchObject({ edit: false, cancel: false, requestChange: true });
@@ -435,7 +437,7 @@ describe('заказы', () => {
     expect((await wh().get('/api/orders/issue')).body.some((x: { id: string }) => x.id === o.body.id)).toBe(false);
     await take(sroll!, [sl.id]).expect(204);
     await remainder(sroll!, '700').expect(200);
-    await mgr().post(`/api/orders/${o.body.id}/lines/${sl.id}/weight`).send({ actualKg: '99.5' }).expect(204);
+    await cut().post(`/api/orders/${o.body.id}/lines/${sl.id}/fact`).send({ actualKg: '104.5', actualSheets: 700 }).expect(200);
     const list = (await wh().get('/api/orders/issue').expect(200)).body;
     const mine = list.find((x: { id: string }) => x.id === o.body.id);
     expect(mine).toBeDefined();
@@ -488,14 +490,14 @@ describe('заказы', () => {
     await manager2.get(`/api/orders/${made.body.id}`).expect(200);
   });
 
-  const CAN: Record<Role, { list: boolean; create: boolean; weigh: boolean; decide: boolean; issue: boolean }> = {
-    owner: { list: true, create: true, weigh: false, decide: true, issue: false },
-    chief_manager: { list: true, create: true, weigh: true, decide: true, issue: false },
-    manager: { list: true, create: true, weigh: true, decide: false, issue: false },
-    cashier: { list: false, create: false, weigh: false, decide: false, issue: false },
-    accountant: { list: false, create: false, weigh: false, decide: false, issue: false },
-    warehouse: { list: false, create: false, weigh: false, decide: false, issue: true },
-    cutter: { list: false, create: false, weigh: false, decide: false, issue: false },
+  const CAN: Record<Role, { list: boolean; create: boolean; fact: boolean; decide: boolean; issue: boolean }> = {
+    owner: { list: true, create: true, fact: false, decide: true, issue: false },
+    chief_manager: { list: true, create: true, fact: false, decide: true, issue: false },
+    manager: { list: true, create: true, fact: false, decide: false, issue: false },
+    cashier: { list: false, create: false, fact: false, decide: false, issue: false },
+    accountant: { list: false, create: false, fact: false, decide: false, issue: false },
+    warehouse: { list: false, create: false, fact: false, decide: false, issue: true },
+    cutter: { list: false, create: false, fact: true, decide: false, issue: false },
   };
 
   it.each(ROLES)('%s: права на заказы (раздел 8 ТЗ)', async (role) => {
@@ -508,10 +510,11 @@ describe('заказы', () => {
     expect((await a.post('/api/orders').send({ clientId, lines: [{ kind: 'rolls', ...g, count: 1 }] })).status).toBe(can.create ? 201 : 403);
     const w = await workshop(g, 100);
     await take(roll!, [w.lineId]).expect(204);
-    expect((await a.post(`/api/orders/${w.id}/lines/${w.lineId}/weight`).send({ actualKg: '14.5' })).status).toBe(can.weigh ? 204 : 403);
+    // Вес и количество листов вводит только резчик (Л-5)
+    expect((await a.post(`/api/orders/${w.id}/lines/${w.lineId}/fact`).send({ actualKg: '14.5', actualSheets: 100 })).status).toBe(can.fact ? 200 : 403);
     expect((await a.post(`/api/orders/${w.id}/extend`).send({ days: 3 })).status).toBe(can.decide ? 400 : 403); // в цеху срока нет
     expect((await a.get('/api/orders/issue')).status).toBe(can.issue ? 200 : 403);
-    expect((await a.post(`/api/orders/${w.id}/issue`).send({ lineIds: [w.lineId] })).status).toBe(can.issue ? (can.weigh ? 204 : 409) : 403);
+    expect((await a.post(`/api/orders/${w.id}/issue`).send({ lineIds: [w.lineId] })).status).toBe(can.issue ? (can.fact ? 204 : 409) : 403);
   });
 
   it('много сотрудников одновременно оформляют заказы одного формата: резервы никогда не больше остатка', async () => {

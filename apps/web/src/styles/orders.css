@@ -438,3 +438,30 @@
 .order-form .rolls {
   width: 100%;
 }
+
+/* Факт резчика (Л-5, Л-6): предупреждение об отклонении и решение менеджера. */
+.warn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--warn);
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.warn svg.i {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+}
+.fact-note {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.roll-card .warn {
+  margin-top: 10px;
+}
+.batches {
+  border-top: 1px solid var(--rule);
+}

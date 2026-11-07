@@ -1,4 +1,4 @@
-import { ORDER_RESERVE_DAYS, parseKg, sumByWeight, tenthsToKg, type OrderEventView, type OrderLineView, type OrderView } from '@mars/shared';
+import { ORDER_RESERVE_DAYS, type OrderEventView, type OrderLineView, type OrderView } from '@mars/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -46,41 +46,70 @@ function ReasonLine({ label, action, danger, pending, onSubmit, onClose }: { lab
   );
 }
 
-/** Фактический вес листов (О-2, У-3): сумма пересчитывается сразу, без согласования. */
-function WeighForm({ order, line }: { order: OrderView; line: OrderLineView }) {
+/**
+ * Факт резчика (Л-5, Л-6, docs/17): вес и количество вводит резчик. Менеджер видит отклонение,
+ * подтверждает его после повторной проверки или записывает согласование количества с клиентом.
+ */
+function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
   const { t } = useTranslation();
-  const [v, setV] = useState(line.actualKg ? line.actualKg.replace('.', ',') : '');
-  const w = parseKg(v);
-  const save = useOrderAction(order.id, () => api.weighLine(order.id, line.id, v.trim()));
-  // Тот же расчёт, что на сервере: целые сумы, половина — вверх (Ц4-2).
-  const preview = w !== null && w > 0 ? sumByWeight(tenthsToKg(w), line.price) : null;
-  if (!line.cuts.length) return <p className="muted small">{t('orders.card.weighAfterCut')}</p>;
+  const [mode, setMode] = useState<'none' | 'confirm' | 'actual' | 'ordered'>('none');
+  const confirm = useOrderAction(order.id, (r: string) => api.confirmWeight(order.id, line.id, r), () => setMode('none'));
+  const agree = useOrderAction(order.id, (v: { accept: 'actual' | 'ordered'; note: string }) => api.agreeCount(order.id, line.id, v.accept, v.note), () => setMode('none'));
+  const st = line.factState;
+  if (!st || st === 'ok') return null;
+  if (st === 'none') return <p className="muted small">{t('orders.fact.waiting')}</p>;
+  const made = line.actualSheets ?? 0;
+  const ordered = line.sheets ?? 0;
+  const can = order.can.resolveFact;
   return (
-    <form
-      className="weigh"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (w) save.mutate(undefined);
-      }}
-      noValidate
-    >
-      <div className="fld">
-        <label htmlFor={`w-${line.id}`}>{line.actualKg ? t('orders.card.fixWeight') : t('orders.card.actualWeight')}</label>
-        <div className="inp short">
-          <input id={`w-${line.id}`} className="wu" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} />
-          <span className="u">{t('stock.kg')}</span>
-        </div>
-      </div>
-      {preview !== null && (
-        <span className="muted small weigh-sum">
-          {t('orders.card.willBe')} <Money value={preview} />
-        </span>
+    <div className="fact-note">
+      {(st === 'weight_recheck' || st === 'weight_confirm') && (
+        <p className="warn">
+          <Icon name="alert" />
+          {t(st === 'weight_recheck' ? 'orders.fact.recheck' : 'orders.fact.confirm', {
+            kg: fmtKg(line.actualKg ?? '0'),
+            billed: fmtWeight(line.factBilledKg ?? '0'),
+            diff: fmtWeight((line.deviationKg ?? '0').replace('-', '−')),
+          })}
+        </p>
       )}
-      <button type="submit" className="btn sm" disabled={!w || save.isPending}>
-        {t('common.save')}
-      </button>
-      <ErrorNote error={save.error} />
-    </form>
+      {st === 'count_agree' && (
+        <p className="warn">
+          <Icon name="alert" />
+          {t('orders.fact.count', { made: fmtSum(made), ordered: fmtSum(ordered) })}
+        </p>
+      )}
+      {can && st === 'weight_confirm' && mode === 'none' && (
+        <button type="button" className="btn sm" onClick={() => setMode('confirm')}>
+          {t('orders.fact.confirmBtn')}
+        </button>
+      )}
+      {can && st === 'count_agree' && mode === 'none' && (
+        <div className="row-btns">
+          <button type="button" className="btn sm" onClick={() => setMode('actual')}>
+            {t('orders.fact.acceptActual', { n: fmtSum(made) })}
+          </button>
+          {made > ordered && (
+            <button type="button" className="btn ghost sm" onClick={() => setMode('ordered')}>
+              {t('orders.fact.acceptOrdered', { n: fmtSum(ordered), extra: fmtSum(made - ordered) })}
+            </button>
+          )}
+        </div>
+      )}
+      {mode === 'confirm' && (
+        <ReasonLine label={t('orders.fact.reason')} action={t('orders.fact.confirmBtn')} pending={confirm.isPending} onSubmit={(r) => confirm.mutate(r)} onClose={() => setMode('none')} />
+      )}
+      {(mode === 'actual' || mode === 'ordered') && (
+        <ReasonLine
+          label={t('orders.fact.agreement')}
+          action={t('common.save')}
+          pending={agree.isPending}
+          onSubmit={(note) => agree.mutate({ accept: mode, note })}
+          onClose={() => setMode('none')}
+        />
+      )}
+      <ErrorNote error={confirm.error ?? agree.error} />
+    </div>
   );
 }
 
@@ -120,8 +149,17 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
         )}
         {l.kind === 'sheets' && (
           <div>
+            <dt>{t('orders.card.billed')}</dt>
+            <dd>
+              {fmtWeight(l.billedKg!)} {t('stock.kg')}
+              {l.billedSheets !== l.sheets && <span className="cl"> {t('orders.sheetsN', { count: l.billedSheets ?? 0, n: fmtSum(l.billedSheets ?? 0) })}</span>}
+            </dd>
+          </div>
+        )}
+        {l.kind === 'sheets' && (
+          <div>
             <dt>{t('orders.card.actual')}</dt>
-            <dd>{l.actualKg ? `${fmtKg(l.actualKg)} ${t('stock.kg')}` : '—'}</dd>
+            <dd>{l.actualKg ? `${fmtKg(l.actualKg)} ${t('stock.kg')} · ${t('orders.sheetsN', { count: l.actualSheets ?? 0, n: fmtSum(l.actualSheets ?? 0) })}` : '—'}</dd>
           </div>
         )}
         {l.kind === 'rolls' && (
@@ -174,7 +212,7 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
           ))}
         </ul>
       )}
-      {l.kind === 'sheets' && l.state === 'open' && order.can.weigh && <WeighForm order={order} line={l} />}
+      {l.kind === 'sheets' && l.state === 'open' && <FactPanel order={order} line={l} />}
       {l.weighedAt && (
         <span className="cl">{t('orders.card.weighedBy', { who: l.weighedBy ?? '', date: formatDateTime(l.weighedAt, i18n.language) })}</span>
       )}
@@ -193,6 +231,16 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
       return t('orders.ev.updated', { before: s(d.totalBefore), total: s(d.total) });
     case 'weighed':
       return t('orders.ev.weighed', { kg: fmtKg(String(d.actual)), before: s(d.totalBefore), total: s(d.total) });
+    case 'fact':
+      return t(d.recheck ? 'orders.ev.factRecheck' : 'orders.ev.fact', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)), diff: fmtWeight(String(d.diffKg).replace('-', '−')), before: s(d.totalBefore), total: s(d.total) });
+    case 'weight_confirmed':
+      return t('orders.ev.weightConfirmed', { reason: d.reason });
+    case 'count_agreed':
+      return d.accept === 'actual'
+        ? t('orders.ev.countActual', { n: fmtSum(Number(d.billed)), note: d.note, total: s(d.total) })
+        : t('orders.ev.countOrdered', { n: fmtSum(Number(d.billed)), extra: fmtSum(Number(d.surplus)), batch: d.batch, note: d.note, total: s(d.total) });
+    case 'repriced':
+      return t('orders.ev.repriced', { before: s(d.totalBefore), total: s(d.total) });
     case 'cut_taken':
       return t('orders.ev.cutTaken', { unit: d.unit, kg: fmtKg(String(d.kg)) });
     case 'cut_returned':

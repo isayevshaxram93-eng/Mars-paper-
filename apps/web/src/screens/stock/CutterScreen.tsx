@@ -198,6 +198,69 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
 }
 
 /**
+ * Сдать листы (Л-5, docs/17): резчик вводит количество и вес готовых листов по заказу.
+ * Вес — только сверка с расчётом (±2 кг); сумму заказа считает программа по количеству.
+ */
+function FactForm({ line, onSaved }: { line: CutterView['facts'][number]; onSaved: (msg: string) => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [n, setN] = useState('');
+  const [w, setW] = useState('');
+  const sheets = /^\d{1,8}$/.test(n.trim()) && Number(n) > 0 ? Number(n) : null;
+  const kg = parseKg(w);
+  const save = useMutation({
+    mutationFn: () => api.reportFact(line.orderId, line.lineId, w.trim(), sheets!),
+    onSuccess: async (r) => {
+      setN('');
+      setW('');
+      onSaved(t(`cutter.fact.result.${r.state}`, { number: line.orderNumber, diff: r.diffKg.replace('.', ',').replace('-', '−') }));
+      await qc.invalidateQueries({ queryKey: ['cutter'] });
+    },
+  });
+  return (
+    <form
+      className="cut-step"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (sheets && kg) save.mutate();
+      }}
+      noValidate
+    >
+      <div className="roll-card">
+        <div className="lbl">{t('cutter.fact.title')}</div>
+        <OrderLineText l={line} />
+        {line.recheck && line.previous && (
+          <p className="warn">
+            <Icon name="alert" />
+            {t('cutter.fact.recheck', { kg: fmtKg(line.previous.kg), n: new Intl.NumberFormat('ru-RU').format(line.previous.sheets) })}
+          </p>
+        )}
+      </div>
+      <div className="grid2">
+        <div className="fld big-in">
+          <label htmlFor={`fn-${line.lineId}`}>{t('cutter.fact.sheets')}</label>
+          <div className="inp">
+            <input id={`fn-${line.lineId}`} inputMode="numeric" autoComplete="off" value={n} onChange={(e) => setN(e.target.value)} />
+            <span className="u">{t('cutter.fact.pcs')}</span>
+          </div>
+        </div>
+        <div className="fld big-in">
+          <label htmlFor={`fw-${line.lineId}`}>{t('cutter.fact.weight')}</label>
+          <div className="inp">
+            <input id={`fw-${line.lineId}`} inputMode="decimal" autoComplete="off" value={w} onChange={(e) => setW(e.target.value)} />
+            <span className="u">{t('stock.kg')}</span>
+          </div>
+        </div>
+      </div>
+      <ErrorNote error={save.error} />
+      <button type="submit" className="btn primary xl" disabled={!sheets || !kg || save.isPending}>
+        {t('cutter.fact.save')}
+      </button>
+    </form>
+  );
+}
+
+/**
  * Экран резчика (ТЗ 1.1, раздел 6, экран 7; У-2): телефон, две кнопки —
  * «Взять рулон» и «Ввести остаток». Шапка — логотип на светлой подложке над бордовой полосой (DESIGN.md).
  */
@@ -207,6 +270,7 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
   const [taking, setTaking] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const mine = q.data?.mine ?? [];
+  const facts = q.data?.facts ?? [];
   return (
     <div className="cutter">
       <div className="cut-top">
@@ -234,7 +298,10 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
             {mine.map((r) => (
               <RemainderForm key={r.id} roll={r} onSaved={setSaved} />
             ))}
-            {q.isSuccess && mine.length === 0 && <p className="muted">{t('cutter.nothing')}</p>}
+            {facts.map((l) => (
+              <FactForm key={l.lineId} line={l} onSaved={setSaved} />
+            ))}
+            {q.isSuccess && mine.length === 0 && facts.length === 0 && <p className="muted">{t('cutter.nothing')}</p>}
             <button type="button" className={`btn xl${mine.length ? '' : ' primary'}`} onClick={() => { setSaved(null); setTaking(true); }}>
               <Icon name="roll" />
               {mine.length ? t('cutter.takeMore') : t('cutter.take')}

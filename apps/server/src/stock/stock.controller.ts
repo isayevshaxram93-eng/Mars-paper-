@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { CATEGORIES, COST_PATTERN, UNIT_WEIGHT_MAX_TENTHS, parseKg } from '@mars/shared';
+import { CATEGORIES, COST_PATTERN, UNIT_WEIGHT_MAX_TENTHS, parseKg, CORRECTION_KINDS } from '@mars/shared';
 import { z } from 'zod';
 import { ClientIp, CurrentAuth, RequirePermission, type AuthContext } from '../auth/auth.decorators';
 import { parseBody } from '../common/errors';
@@ -67,7 +67,7 @@ const StatusQuery = z.object({ status: z.enum(['awaiting', 'done']).default('awa
 const StockQuery = z.object({ category: z.enum(CATEGORIES).optional() });
 const RemainderBody = z.object({ remainderKg: weightOrZero });
 const TakeBody = z.object({ lineIds: z.array(uuid).max(20).default([]) });
-const CorrectionBody = z.object({ unitId: uuid, newKg: weightOrZero, reason: z.string().trim().min(3).max(300) });
+const CorrectionBody = z.object({ unitId: uuid, newKg: weightOrZero, reason: z.string().trim().min(3).max(300), kind: z.enum(CORRECTION_KINDS).default('stock') });
 const DecideBody = z.object({ confirm: z.boolean(), note: z.string().trim().max(300).nullish().transform((v) => v || null) });
 const ExtendBody = z.object({ expiresAt: z.coerce.date().refine((d) => d.getTime() > Date.now(), 'future') });
 const CancelBody = z.object({ reason: z.string().trim().min(2).max(300) });
@@ -216,7 +216,7 @@ export class StockController {
   @RequirePermission('stock_adjust.enter')
   async requestCorrection(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
     const b = parseBody(CorrectionBody, body);
-    return { id: await this.stock.requestCorrection(ctx, b.unitId, b.newKg, b.reason, ip) };
+    return { id: await this.stock.requestCorrection(ctx, b.unitId, b.newKg, b.reason, ip, b.kind) };
   }
 
   @Post('corrections/:id/decide')

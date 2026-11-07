@@ -163,6 +163,9 @@ export interface ReservationView {
   createdBy: string | null;
 }
 
+export const CORRECTION_KINDS = ['stock', 'production'] as const;
+export type CorrectionKind = (typeof CORRECTION_KINDS)[number];
+
 export interface CorrectionView {
   id: string;
   unitId: string;
@@ -171,6 +174,12 @@ export interface CorrectionView {
   expectedKg: string;
   currentKg: string;
   newKg: string;
+  /** Разница «новый − ожидаемый», кг со знаком (Л-13). */
+  diffKg: string;
+  /** А — складское расхождение; Б — ошибка остатка резчика, пока заказ в работе (Л-13). */
+  kind: CorrectionKind;
+  /** Вид Б: заказы этой резки (их расход и суммы не пересчитываются). */
+  orders: string[];
   reason: string;
   status: 'pending' | 'confirmed' | 'rejected';
   requestedAt: string;
@@ -185,4 +194,6 @@ export interface CutterView {
   mine: Array<{ id: string; number: string; label: string; format: string; weightKg: string; takenAt: string; lines: CutterOrderLine[] }>;
   /** Форматы, по которым есть заказы «Передан в цех»: свободные рулоны и эти заказы. */
   groups: Array<{ productId: string; formatId: string; label: string; format: string; units: UnitChip[]; orders: CutterOrderLine[] }>;
+  /** Позиции, по которым этот резчик должен ввести вес и количество готовых листов (Л-5). */
+  facts: Array<CutterOrderLine & { orderId: string; recheck: boolean; previous: { kg: string; sheets: number } | null }>;
 }

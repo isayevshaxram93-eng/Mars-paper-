@@ -1,3 +1,5 @@
+import { BILLED_KG, billedWeightRaw } from './catalog';
+
 /**
  * Заказы — ТЗ 1.1, разделы 3.4, 4, 7; решения З6-1…З6-6 (docs/14), Ц4-1…Ц4-4 (docs/12).
  * Суммы — целые сумы (Ц4-2), вес — десятые доли кг (В-01). Все расчёты — в целых числах и BigInt.
@@ -46,6 +48,43 @@ export function kgToThousandths(kg: string): bigint {
 export function sumByWeight(kg: string, pricePerKg: number): number {
   if (!Number.isSafeInteger(pricePerKg) || pricePerKg < 0) throw new Error('Цена — целое число сумов');
   return Number(divRound(kgToThousandths(kg) * BigInt(pricePerKg), 1000n));
+}
+
+/**
+ * Сумма позиции «листы» (Л-1, docs/17): точный теоретический вес × 1,0075 × цена за кг.
+ * Округляется один раз — до целого сума, половина вверх (Ц4-2). Промежуточные значения не округляются.
+ * theoreticalRaw — из sheetsWeightRaw (единицы 10⁻⁹ кг).
+ */
+export function sumSheets(theoreticalRaw: bigint, pricePerKg: number): number {
+  if (!Number.isSafeInteger(pricePerKg) || pricePerKg < 0) throw new Error('Цена — целое число сумов');
+  return Number(divRound(billedWeightRaw(theoreticalRaw) * BigInt(pricePerKg), BILLED_KG));
+}
+
+/** Допуск веса готовых листов к весу к оплате: ±2 кг включительно (Л-5). */
+export const SHEET_WEIGHT_TOLERANCE_KG = 2;
+/** Порог по количеству листов по умолчанию: ±100 включительно (Л-6); меняется в настройках. */
+export const DEFAULT_SHEET_COUNT_TOLERANCE = 100;
+export const MAX_SHEET_COUNT_TOLERANCE = 100_000;
+
+/**
+ * Отклонение веса резчика от веса к оплате (Л-5) в десятых долях кг, точно:
+ * знак «+» — листы тяжелее расчёта. В допуске, если |разница| ≤ 2 кг.
+ */
+export function weightDeviation(actualTenths: number, theoreticalRaw: bigint): { diffKg: string; within: boolean } {
+  // 0,1 кг = 10¹² единиц веса к оплате.
+  const diff = BigInt(actualTenths) * (BILLED_KG / 10n) - billedWeightRaw(theoreticalRaw);
+  const abs = diff < 0n ? -diff : diff;
+  const within = abs <= BigInt(SHEET_WEIGHT_TOLERANCE_KG) * BILLED_KG;
+  // Показ — до 0,001 кг, половина вверх по модулю.
+  const unit = BILLED_KG / 1000n;
+  const g = abs / unit + ((abs % unit) * 2n >= unit ? 1n : 0n);
+  const s = g.toString().padStart(4, '0');
+  return { diffKg: `${diff < 0n && g > 0n ? '-' : ''}${s.slice(0, -3)}.${s.slice(-3)}`, within };
+}
+
+/** В допуске ли количество листов (Л-6): |факт − заказано| ≤ порог. */
+export function sheetCountWithin(actual: number, ordered: number, tolerance: number): boolean {
+  return Math.abs(actual - ordered) <= tolerance;
 }
 
 /** Сумма позиции по штукам (пачки листов из Китая, Ц4-3). */
@@ -97,6 +136,28 @@ export function allocateConsumption(consumed: number, needs: number[]): { shares
   return { shares: splitProportional(consumed, needs), extra: 0 };
 }
 
+/** Проверка факта резчика (Л-5, Л-6, docs/17). */
+export const FACT_STATES = ['none', 'weight_recheck', 'weight_confirm', 'count_agree', 'ok'] as const;
+export type FactState = (typeof FACT_STATES)[number];
+
+export interface FactResult {
+  state: FactState;
+  diffKg: string;
+  billedKg: string;
+}
+
+/** Партия готовых листов на складе (Л-7). */
+export interface SheetBatchView {
+  id: string;
+  number: string;
+  label: string;
+  size: string;
+  sheets: number;
+  orderNumber: string;
+  cutter: string | null;
+  createdAt: string;
+}
+
 // ---------- Ответы сервера ----------
 
 export interface OrderLineView {
@@ -116,11 +177,20 @@ export interface OrderLineView {
   sheets: number | null;
   /** Теоретический вес листов, кг с тремя знаками (№1). */
   theoreticalKg: string | null;
-  /** Фактический вес листов (О-2, У-3). */
+  /** Факт резчика (Л-5): вес готовых листов (только сверка) и их количество. */
   actualKg: string | null;
+  actualSheets: number | null;
+  /** Вес к оплате (Л-1): теоретический × 1,0075 для количества к оплате, три знака. */
+  billedKg: string | null;
+  /** Количество листов к оплате (Л-6). */
+  billedSheets: number | null;
+  factState: FactState | null;
+  /** Вес к оплате для фактического количества и отклонение веса резчика от него (Л-5). */
+  factBilledKg: string | null;
+  deviationKg: string | null;
   weighedAt: string | null;
   weighedBy: string | null;
-  /** Вес для суммы: факт, теоретический или вес рулонов. */
+  /** Вес для суммы: вес к оплате листов (Л-1) или вес рулонов (Л-2). */
   weightKg: string | null;
   priceUnit: 'kg' | 'pack';
   basePrice: number;
@@ -178,7 +248,8 @@ export interface OrderView {
     cancel: boolean;
     toWorkshop: boolean;
     returnFromWorkshop: boolean;
-    weigh: boolean;
+    /** Подтвердить отклонение веса или согласовать количество (Л-5, Л-6). */
+    resolveFact: boolean;
     requestChange: boolean;
     decide: boolean;
     issue: boolean;

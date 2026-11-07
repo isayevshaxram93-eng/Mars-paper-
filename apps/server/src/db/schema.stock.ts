@@ -218,6 +218,13 @@ export const stockCorrections = pgTable(
     expectedWeightKg: numeric('expected_weight_kg', { precision: 12, scale: 1 }).notNull(),
     newWeightKg: numeric('new_weight_kg', { precision: 12, scale: 1 }).notNull(),
     reason: text('reason').notNull(),
+    /**
+     * Вид (Л-13): stock — складское расхождение возвращённого рулона (заказы не трогаются);
+     * production — ошибка остатка, введённого резчиком, пока заказ этого рулона в работе.
+     */
+    kind: text('kind').notNull().default('stock'),
+    /** Резка, к которой относится вид «production». */
+    cutId: uuid('cut_id'),
     status: text('status').notNull().default('pending'),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
     requestedBy: uuid('requested_by').references(() => users.id),
@@ -232,5 +239,6 @@ export const stockCorrections = pgTable(
     check('stock_corrections_status_check', sql`${t.status} in ('pending', 'confirmed', 'rejected')`),
     check('stock_corrections_weight_check', sql`${t.newWeightKg} >= 0`),
     check('stock_corrections_reason_check', sql`length(btrim(${t.reason})) >= 3`),
+    check('stock_corrections_kind_check', sql`(${t.kind} = 'stock' and ${t.cutId} is null) or (${t.kind} = 'production' and ${t.cutId} is not null)`),
   ],
 );

@@ -70,6 +70,32 @@ function rowTitle(r: StockRow, t: (k: string, o?: Record<string, unknown>) => st
  * «Наличие» (экран 5, №45, №47, №98): производитель → вид → плотность → формат,
  * веса рулонов через «+», количество, всего и свободно. Себестоимости здесь нет ни у кого.
  */
+/** Готовые листы (Л-7): лишние листы, от которых отказался клиент. Продажа партий — Этап 2. */
+function SheetBatches() {
+  const { t } = useTranslation();
+  const q = useQuery({ queryKey: ['stock', 'sheetBatches'], queryFn: ({ signal }) => api.sheetBatches(signal), refetchInterval: 60_000 });
+  if (!q.data?.length) return null;
+  return (
+    <section className="pb batches" aria-labelledby="batches-h">
+      <h3 className="list-h" id="batches-h">
+        {t('sheetBatches.title')}
+      </h3>
+      <p className="muted small">{t('sheetBatches.lead')}</p>
+      <ul className="items">
+        {q.data.map((b) => (
+          <li key={b.id} className="item">
+            <div className="item-main">
+              <b>{b.label}</b>
+              <span className="cl">{t('sheetBatches.from', { number: b.number, order: b.orderNumber })}</span>
+            </div>
+            <span className="mv-num">{t('sheetBatches.item', { size: b.size, n: new Intl.NumberFormat('ru-RU').format(b.sheets) })}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function StockTab({ category, search, onUnit }: { category: Category; search: string; onUnit: (id: string) => void }) {
   const { t } = useTranslation();
   const q = useQuery({
@@ -161,6 +187,7 @@ export function StockTab({ category, search, onUnit }: { category: Category; sea
           })}
         </table>
       )}
+      {category === 'roll_paper' && <SheetBatches />}
     </>
   );
 }

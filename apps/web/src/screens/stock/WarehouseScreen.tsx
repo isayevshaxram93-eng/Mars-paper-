@@ -1,4 +1,4 @@
-import { CATEGORIES, hasPermission, parseKg, type CatalogProduct, type Category, type Me, type ReceiptView } from '@mars/shared';
+import { CATEGORIES, hasPermission, parseKg, type CatalogProduct, type Category, type Me, type ReceiptView, type CorrectionKind } from '@mars/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -545,6 +545,7 @@ function CorrectionsTab({ me, onUnit }: { me: Me; onUnit: (id: string) => void }
   const [unitId, setUnitId] = useState('');
   const [newKg, setNewKg] = useState('');
   const [reason, setReason] = useState('');
+  const [kind, setKind] = useState<CorrectionKind>('stock');
   const found = useQuery({ queryKey: ['findUnit', q], queryFn: ({ signal }) => api.findUnit(q, signal), enabled: canEnter && q.trim().length >= 2 });
   const picked = useMemo(() => found.data?.find((u) => u.id === unitId), [found.data, unitId]);
   const refresh = async () => {
@@ -553,11 +554,12 @@ function CorrectionsTab({ me, onUnit }: { me: Me; onUnit: (id: string) => void }
     await qc.invalidateQueries({ queryKey: ['unit'] });
   };
   const request = useMutation({
-    mutationFn: () => api.requestCorrection({ unitId, newKg: newKg.trim(), reason: reason.trim() }),
+    mutationFn: () => api.requestCorrection({ unitId, newKg: newKg.trim(), reason: reason.trim(), kind }),
     onSuccess: async () => {
       setUnitId('');
       setNewKg('');
       setReason('');
+      setKind('stock');
       setQ('');
       await refresh();
     },
@@ -606,6 +608,15 @@ function CorrectionsTab({ me, onUnit }: { me: Me; onUnit: (id: string) => void }
               <p className="total-line">
                 {picked.number} · {picked.label} · {t('warehouse.corr.now', { kg: fmtKg(picked.currentKg) })}
               </p>
+              {/* Л-13: складское расхождение и ошибка остатка резчика — разные случаи */}
+              <div className="filters" role="radiogroup" aria-label={t('warehouse.corr.kind')}>
+                {(['stock', 'production'] as const).map((k) => (
+                  <button key={k} type="button" role="radio" className="chip" aria-checked={kind === k} aria-pressed={kind === k} onClick={() => setKind(k)}>
+                    {t(`warehouse.corr.kinds.${k}`)}
+                  </button>
+                ))}
+              </div>
+              <p className="muted small">{t(`warehouse.corr.kindHint.${kind}`)}</p>
               <div className="grid2">
                 <Field label={t('warehouse.corr.newKg')}>
                   {(id) => (
@@ -645,7 +656,11 @@ function CorrectionsTab({ me, onUnit }: { me: Me; onUnit: (id: string) => void }
               </button>
               <span className="cl">{c.label}</span>
               <span>
-                {fmtKg(c.expectedKg)} → <b>{fmtKg(c.newKg)}</b> {t('stock.kg')} · {c.reason}
+                {fmtKg(c.expectedKg)} → <b>{fmtKg(c.newKg)}</b> {t('stock.kg')} ({c.diffKg}) · {c.reason}
+              </span>
+              <span className="cl">
+                {t(`warehouse.corr.kinds.${c.kind}`)}
+                {c.orders.length > 0 && ` · ${t('warehouse.corr.ordersKept', { orders: c.orders.join(', ') })}`}
               </span>
               <span className="cl">{[formatDateTime(c.requestedAt, i18n.language), c.requestedBy].filter(Boolean).join(' · ')}</span>
             </div>
@@ -670,7 +685,7 @@ function CorrectionsTab({ me, onUnit }: { me: Me; onUnit: (id: string) => void }
             <div className="item-main">
               <b>{c.unitNumber}</b>
               <span className="cl">
-                {fmtKg(c.expectedKg)} → {fmtKg(c.newKg)} {t('stock.kg')} · {c.reason} · {c.decidedBy}
+                {fmtKg(c.expectedKg)} → {fmtKg(c.newKg)} {t('stock.kg')} ({c.diffKg}) · {t(`warehouse.corr.kinds.${c.kind}`)} · {c.reason} · {c.decidedBy}
               </span>
             </div>
             <span className={c.status === 'confirmed' ? 'badge ok' : 'badge bad'}>

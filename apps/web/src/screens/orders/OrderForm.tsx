@@ -4,6 +4,8 @@ import {
   ORDER_RESERVE_DAYS,
   hasPermission,
   sheetsWeightKg,
+  sheetsWeightRaw,
+  sumSheets,
   sumByCount,
   sumByWeight,
   type CatalogProduct,
@@ -99,7 +101,8 @@ function calc(d: Draft, products: CatalogProduct[], rows: StockRow[], own: Set<s
     if (w && l && n && product.densityGsm) {
       if (Math.min(Number(w), Number(l)) > Number(format.widthCm)) return { ...out, problem: t('orders.form.tooWide', { cm: format.widthCm }) };
       out.weightKg = sheetsWeightKg(w, l, product.densityGsm, n);
-      out.sum = sumByWeight(out.weightKg, out.unitPrice);
+      // Л-1: сумма — по весу к оплате (теоретический × 1,0075), тот же расчёт, что на сервере.
+      out.sum = sumSheets(sheetsWeightRaw(w, l, product.densityGsm, n), out.unitPrice);
       qty = String(Math.round(Number(out.weightKg) * 10) / 10);
     }
   } else {

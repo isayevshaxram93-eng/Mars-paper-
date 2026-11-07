@@ -35,6 +35,9 @@ import type {
   Me,
   Role,
   StaffMember,
+  FactResult,
+  SheetBatchView,
+  CorrectionKind,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -236,7 +239,10 @@ export const api = {
   cancelOrder: (id: string, reason: string) => call<void>('POST', `/orders/${id}/cancel`, { reason }),
   toWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop`),
   fromWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop/return`),
-  weighLine: (id: string, lineId: string, actualKg: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/weight`, { actualKg }),
+  reportFact: (id: string, lineId: string, actualKg: string, actualSheets: number) => call<FactResult>('POST', `/orders/${id}/lines/${lineId}/fact`, { actualKg, actualSheets }),
+  confirmWeight: (id: string, lineId: string, reason: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/confirm-weight`, { reason }),
+  agreeCount: (id: string, lineId: string, accept: 'actual' | 'ordered', note: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/agree-count`, { accept, note }),
+  sheetBatches: (signal?: AbortSignal) => call<SheetBatchView[]>('GET', '/sheet-batches', undefined, signal),
   decidePrice: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/approval`, { approve, note }),
   requestChange: (id: string, reason: string) => call<void>('POST', `/orders/${id}/change-request`, { reason }),
   decideChange: (id: string, decision: 'return' | 'cancel' | 'reject', note: string | null) =>
@@ -248,7 +254,7 @@ export const api = {
   issueOrder: (id: string, lineIds: string[]) => call<void>('POST', `/orders/${id}/issue`, { lineIds }),
   corrections: (status: 'awaiting' | 'done', signal?: AbortSignal) =>
     call<CorrectionView[]>('GET', `/stock/corrections?status=${status}`, undefined, signal),
-  requestCorrection: (body: { unitId: string; newKg: string; reason: string }) => call<{ id: string }>('POST', '/stock/corrections', body),
+  requestCorrection: (body: { unitId: string; newKg: string; reason: string; kind: CorrectionKind }) => call<{ id: string }>('POST', '/stock/corrections', body),
   decideCorrection: (id: string, confirm: boolean, note: string | null) =>
     call<void>('POST', `/stock/corrections/${id}/decide`, { confirm, note }),
 };

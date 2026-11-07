@@ -12,8 +12,7 @@ import {
   type StockRow,
   type UnitChip,
   type UnitDetails,
-  type UnitState,
-} from '@mars/shared';
+  type UnitState, type CorrectionKind } from '@mars/shared';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
@@ -71,6 +70,9 @@ const GROUP_JOIN = `
  * «товар + формат» (замок транзакции), затем рулоны по номеру, — поэтому одновременные операции
  * не мешают друг другу и не создают взаимных блокировок.
  */
+/** Разница веса со знаком: −3.0 / +5.0 (Л-13). */
+const signedKg = (t: number) => `${t > 0 ? '+' : t < 0 ? '−' : ''}${tenthsToKg(Math.abs(t))}`;
+
 @Injectable()
 export class StockService {
   constructor(
@@ -473,7 +475,7 @@ export class StockService {
               coalesce(r.weight_kg, 0) as reserved
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
-        where l.kind = 'sheets' and l.state = 'open' and l.actual_kg is null and o.status = 'in_workshop'
+        where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status = 'in_workshop'
         order by o.urgent desc, o.workshop_at, l.position`,
     );
     const { rows: links } = await this.pool.query<{ unit_id: string; line_id: string }>(
@@ -489,6 +491,17 @@ export class StockService {
           [links.map((l) => l.line_id)],
         )
       : { rows: [] as Array<Record<string, never>> };
+    // Л-5: вес и количество листов вводит резчик, который резал позицию.
+    const { rows: facts } = await this.pool.query(
+      `select l.id, l.order_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.fact_state, l.actual_kg, l.actual_sheets,
+              o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved
+         from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
+         left join reservations r on r.id = l.reservation_id
+        where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status in ('in_workshop', 'ready')
+          and exists (select 1 from roll_cut_lines cl join roll_cuts k on k.id = cl.cut_id where cl.line_id = l.id and k.cutter_id = $1)
+        order by o.urgent desc, o.workshop_at, l.position`,
+      [ctx.user.id],
+    );
     const cm = UNITS[ctx.user.locale].cm;
     const toLine = (l: { id: string; sheet_width_cm: string; sheet_length_cm: string; sheets: number; number: string; urgent: boolean; client: string; reserved: string }) => ({
       lineId: l.id,
@@ -522,6 +535,12 @@ export class StockService {
         units: r.units.filter((u) => u.state === 'free'),
         orders: waiting.filter((w) => w.product_id === r.productId && w.format_id === r.formatId).map(toLine),
       })),
+      facts: facts.map((l) => ({
+        ...toLine(l),
+        orderId: l.order_id,
+        recheck: l.fact_state === 'weight_recheck',
+        previous: l.actual_kg ? { kg: kg(l.actual_kg)!, sheets: l.actual_sheets } : null,
+      })),
     };
   }
 
@@ -536,7 +555,14 @@ export class StockService {
     await this.db.transaction(async (tx) => {
       const u = await this.lockUnit(tx, unitId);
       if (u.category !== 'roll_paper') throw Errors.badRequest('Резать можно только рулонную бумагу');
-      if (u.state === 'cutting' && u.cutter_id === ctx.user.id) return; // повторное нажатие
+      if (u.state === 'cutting' && u.cutter_id === ctx.user.id) {
+        // Повторное нажатие с теми же заказами — без изменений; другие заказы к начатой резке не добавляются.
+        const { rows: linked } = await tx.execute<{ line_id: string }>(sql`
+          select cl.line_id from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id where c.unit_id = ${u.id} and c.returned_at is null`);
+        const same = linked.length === ids.length && linked.every((l) => ids.includes(l.line_id));
+        if (same || ids.length === 0) return;
+        throw stockConflict('Рулон уже у вас в работе для других заказов. Сначала введите остаток.');
+      }
       if (u.state !== 'free') throw stockConflict('Рулон уже занят: в резерве или у другого резчика');
       if (!ids.length) throw Errors.badRequest('Выберите заказ, для которого берёте рулон');
       const { rows: lines } = await tx.execute<{ id: string; number: string }>(sql`
@@ -951,7 +977,13 @@ export class StockService {
 
   // ---------- Корректировка (№33, №141–142) ----------
 
-  async requestCorrection(ctx: AuthContext, unitId: string, newTenths: number, reason: string, ip: string | null): Promise<string> {
+  /**
+   * Запрос корректировки (Л-13). Вид «stock» — складское расхождение свободного или израсходованного
+   * рулона. Вид «production» — ошибка остатка, введённого резчиком: рулон после последней резки
+   * не менялся, а заказ этой резки ещё не выдан и не закрыт. В обоих видах закрытые заказы, расход,
+   * суммы и платежи не пересчитываются.
+   */
+  async requestCorrection(ctx: AuthContext, unitId: string, newTenths: number, reason: string, ip: string | null, kind: CorrectionKind = 'stock'): Promise<string> {
     if (!UUID.test(unitId)) throw Errors.notFound();
     const { rows: u } = await this.pool.query<{ state: UnitState; current: string; number: string }>(
       `select state, current_weight_kg as current, number from stock_units where id = $1`,
@@ -962,18 +994,34 @@ export class StockService {
       throw Errors.badRequest('Корректируется свободный или израсходованный рулон. Рулон в резерве или в резке сначала освобождают.');
     }
     if (kgToTenths(u[0].current) === newTenths) throw Errors.badRequest('Новый вес совпадает с текущим');
+    let cutId: string | null = null;
+    if (kind === 'production') {
+      const { rows: last } = await this.pool.query<{ type: string; cut_id: string | null; open: number }>(
+        `select m.type,
+                (select c.id from roll_cuts c where c.unit_id = $1 and c.returned_at is not null order by c.returned_at desc limit 1) as cut_id,
+                (select count(*)::int from roll_cuts c join roll_cut_lines cl on cl.cut_id = c.id join order_lines l on l.id = cl.line_id
+                   join orders o on o.id = l.order_id
+                  where c.id = (select c2.id from roll_cuts c2 where c2.unit_id = $1 and c2.returned_at is not null order by c2.returned_at desc limit 1)
+                    and o.status in ('in_workshop', 'ready')) as open
+           from stock_movements m where m.unit_id = $1 order by m.id desc limit 1`,
+        [unitId],
+      );
+      if (!last[0] || last[0].type !== 'cut_return' || !last[0].cut_id) throw Errors.badRequest('Ошибка остатка исправляется сразу после резки: после неё рулон уже менялся');
+      if (last[0].open === 0) throw Errors.badRequest('Заказы этой резки уже выданы или закрыты — это складское расхождение');
+      cutId = last[0].cut_id;
+    }
     try {
       return await this.db.transaction(async (tx) => {
         const { rows } = await tx.execute<{ id: string }>(sql`
-          insert into stock_corrections (unit_id, expected_weight_kg, new_weight_kg, reason, requested_by)
-          values (${unitId}, ${u[0]!.current}, ${tenthsToKg(newTenths)}, ${reason}, ${ctx.user.id}) returning id`);
+          insert into stock_corrections (unit_id, expected_weight_kg, new_weight_kg, reason, kind, cut_id, requested_by)
+          values (${unitId}, ${u[0]!.current}, ${tenthsToKg(newTenths)}, ${reason}, ${kind}, ${cutId}, ${ctx.user.id}) returning id`);
         await this.audit.write(tx, {
           actorId: ctx.user.id,
           action: 'stock.correction_requested',
           objectType: 'unit',
           objectId: unitId,
           oldValues: { kg: kg(u[0]!.current) },
-          newValues: { kg: tenthsToKg(newTenths), number: u[0]!.number },
+          newValues: { kg: tenthsToKg(newTenths), number: u[0]!.number, kind, diffKg: signedKg(newTenths - kgToTenths(u[0]!.current)) },
           reason,
           ip,
         });
@@ -1025,7 +1073,7 @@ export class StockService {
         objectType: 'unit',
         objectId: u.id,
         oldValues: { kg: kg(u.current) },
-        newValues: { kg: confirm ? kg(c[0].new_kg) : kg(u.current), number: u.number },
+        newValues: { kg: confirm ? kg(c[0].new_kg) : kg(u.current), number: u.number, diffKg: signedKg(kgToTenths(c[0].new_kg) - kgToTenths(c[0].expected)) },
         reason: note ?? undefined,
         ip,
       });
@@ -1035,7 +1083,9 @@ export class StockService {
   async corrections(ctx: AuthContext, status: 'pending' | 'done'): Promise<CorrectionView[]> {
     const { rows } = await this.pool.query(
       `select c.*, u.number, u.current_weight_kg, m.name as m_name, t.name as t_name, p.density_gsm, f.width_cm, f.length_cm, f.sheets_per_pack,
-              q.full_name as requested_name, d.full_name as decided_name
+              q.full_name as requested_name, d.full_name as decided_name,
+              (select coalesce(array_agg(distinct o.number), '{}') from roll_cut_lines cl join order_lines l on l.id = cl.line_id
+                 join orders o on o.id = l.order_id where cl.cut_id = c.cut_id) as order_numbers
          from stock_corrections c join stock_units u on u.id = c.unit_id ${GROUP_JOIN}
          left join users q on q.id = c.requested_by left join users d on d.id = c.decided_by
         where ${status === 'pending' ? `c.status = 'pending'` : `c.status <> 'pending'`}
@@ -1049,6 +1099,9 @@ export class StockService {
       expectedKg: kg(c.expected_weight_kg)!,
       currentKg: kg(c.current_weight_kg)!,
       newKg: kg(c.new_weight_kg)!,
+      diffKg: signedKg(kgToTenths(c.new_weight_kg) - kgToTenths(c.expected_weight_kg)),
+      kind: c.kind,
+      orders: c.order_numbers ?? [],
       reason: c.reason,
       status: c.status,
       requestedAt: c.requested_at.toISOString(),

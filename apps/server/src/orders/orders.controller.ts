@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
-import { LINE_KINDS, MAX_LINES, MAX_SHEETS, MAX_UNITS_PER_LINE, ORDER_RESERVE_DAYS, PRICE_MAX, SIZE_PATTERN, UNIT_WEIGHT_MAX_TENTHS, parseKg } from '@mars/shared';
+import { LINE_KINDS, MAX_LINES, MAX_SHEETS, MAX_UNITS_PER_LINE, ORDER_RESERVE_DAYS, PRICE_MAX, SIZE_PATTERN, UNIT_WEIGHT_MAX_TENTHS, MAX_SHEET_COUNT_TOLERANCE, parseKg } from '@mars/shared';
 import { z } from 'zod';
 import { ClientIp, CurrentAuth, RequirePermission, type AuthContext } from '../auth/auth.decorators';
 import { parseBody } from '../common/errors';
@@ -55,7 +55,8 @@ const CancelBody = z.object({ reason });
 const DecideBody = z.object({ approve: z.boolean(), note });
 const ChangeBody = z.object({ reason });
 const ChangeDecideBody = z.object({ decision: z.enum(['return', 'cancel', 'reject']), note });
-const WeighBody = z.object({
+const FactBody = z.object({
+  actualSheets: z.number().int().min(1).max(MAX_SHEETS),
   actualKg: z.string().transform((v, c) => {
     const t = parseKg(v);
     if (t === null || t <= 0 || t > UNIT_WEIGHT_MAX_TENTHS * 20) {
@@ -65,6 +66,9 @@ const WeighBody = z.object({
     return t;
   }),
 });
+const ReasonOnly = z.object({ reason });
+const AgreeBody = z.object({ accept: z.enum(['actual', 'ordered']), note: reason });
+const ToleranceBody = z.object({ value: z.number().int().min(0).max(MAX_SHEET_COUNT_TOLERANCE) });
 const ExtendBody = z.object({ days });
 const SwapBody = z.object({ fromUnitId: uuid, toUnitId: uuid });
 const IssueBody = z.object({ lineIds: z.array(uuid).min(1).max(MAX_LINES) });
@@ -73,7 +77,8 @@ const lines = (ls: z.infer<typeof Line>[]): LineInput[] => ls;
 
 /**
  * Заказы. Права — раздел 8 ТЗ 1.1: заказ — владелец и главный менеджер (все), менеджер (свои);
- * согласования — главный менеджер; фактический вес — главный менеджер и менеджер (свои);
+ * согласования — главный менеджер; вес и количество листов вводит резчик (Л-5), отклонения
+ * подтверждают главный менеджер и менеджер (свои);
  * выдача — заведующий складом.
  */
 @Controller('orders')
@@ -141,11 +146,27 @@ export class OrdersController {
     await this.orders.fromWorkshop(ctx, id, ip);
   }
 
-  @Post(':id/lines/:lineId/weight')
+  @Post(':id/lines/:lineId/fact')
+  @RequirePermission('cutting.work')
+  @HttpCode(200)
+  async fact(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(FactBody, body);
+    return this.orders.reportFact(ctx, id, lineId, { actualTenths: b.actualKg, actualSheets: b.actualSheets }, ip);
+  }
+
+  @Post(':id/lines/:lineId/confirm-weight')
   @RequirePermission('sheets_weight.all', 'sheets_weight.own')
   @HttpCode(204)
-  async weigh(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
-    await this.orders.weigh(ctx, id, lineId, parseBody(WeighBody, body).actualKg, ip);
+  async confirmWeight(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.confirmWeight(ctx, id, lineId, parseBody(ReasonOnly, body).reason, ip);
+  }
+
+  @Post(':id/lines/:lineId/agree-count')
+  @RequirePermission('sheets_weight.all', 'sheets_weight.own')
+  @HttpCode(204)
+  async agreeCount(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(AgreeBody, body);
+    await this.orders.agreeCount(ctx, id, lineId, b.accept, b.note, ip);
   }
 
   @Post(':id/approval')
@@ -191,5 +212,35 @@ export class OrdersController {
   @HttpCode(204)
   async issue(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
     await this.orders.issue(ctx, id, parseBody(IssueBody, body).lineIds, ip);
+  }
+}
+
+/** Параметры (Л-6): порог по количеству листов. Видят все, меняют владелец и главный менеджер. */
+@Controller('settings')
+export class SettingsController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Get('sheet-count-tolerance')
+  async tolerance() {
+    return { value: await this.orders.sheetCountTolerance() };
+  }
+
+  @Put('sheet-count-tolerance')
+  @RequirePermission('prices.manage')
+  @HttpCode(204)
+  async setTolerance(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.setSheetCountTolerance(ctx, parseBody(ToleranceBody, body).value, ip);
+  }
+}
+
+/** Партии готовых листов (Л-7) — в «Наличии» для всех, кто видит склад. */
+@Controller('sheet-batches')
+export class SheetBatchesController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Get()
+  @RequirePermission('stock.view')
+  async list(@CurrentAuth() ctx: AuthContext) {
+    return this.orders.sheetBatches(ctx);
   }
 }

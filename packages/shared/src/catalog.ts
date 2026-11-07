@@ -174,6 +174,37 @@ export function sheetsWeightKg(widthCm: string, lengthCm: string, gsm: number, s
   return `${s.slice(0, -3)}.${s.slice(-3)}`;
 }
 
+/**
+ * Точный теоретический вес листов в единицах 10⁻⁹ кг (Л-1, docs/17), без округления:
+ * w·l (десятые см) · г/м² · n. Пример: 620·1040·230·5000 = 741 520 000 000 → 741,52 кг.
+ */
+export function sheetsWeightRaw(widthCm: string, lengthCm: string, gsm: number, sheets: number): bigint {
+  if (!Number.isSafeInteger(gsm) || gsm <= 0 || !Number.isSafeInteger(sheets) || sheets < 0) {
+    throw new Error('Плотность и количество листов — целые числа');
+  }
+  return tenths(widthCm) * tenths(lengthCm) * BigInt(gsm) * BigInt(sheets);
+}
+
+/** Поправка к весу к оплате обычного заказа на листы: +0,75 % (Л-1). Применяется один раз на позицию. */
+export const BILLING_FACTOR = { num: 10075n, den: 10000n } as const;
+
+/** Вес к оплате в единицах 10⁻¹³ кг: точный теоретический вес × 1,0075, без округления. */
+export function billedWeightRaw(theoreticalRaw: bigint): bigint {
+  return theoreticalRaw * BILLING_FACTOR.num;
+}
+
+/** Единица веса к оплате: 1 кг = 10¹³. */
+export const BILLED_KG = 10_000_000_000_000n;
+
+/** Вес к оплате строкой с тремя знаками, половина — вверх: 150 кг → «151.125». */
+export function billedWeightKg(theoreticalRaw: bigint): string {
+  const raw = billedWeightRaw(theoreticalRaw);
+  const unit = BILLED_KG / 1000n;
+  const g = raw / unit + ((raw % unit) * 2n >= unit ? 1n : 0n);
+  const s = g.toString().padStart(4, '0');
+  return `${s.slice(0, -3)}.${s.slice(-3)}`;
+}
+
 // ---------- Ответы сервера ----------
 
 export interface CatalogRef {

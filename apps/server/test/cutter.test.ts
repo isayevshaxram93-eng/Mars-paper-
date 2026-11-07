@@ -135,8 +135,8 @@ describe('резчик', () => {
     await remainder(cutter2, r2!, '210').expect(200);
     expect(await hold(o.lineId)).toMatchObject({ kg: '9.9', status: 'active' }); // остаток резерва держится до ввода веса
     expect((await row(g))!).toMatchObject({ totalKg: '210.0', availableForSheetsKg: '200.1' });
-    // Менеджер вводит фактический вес — все рулоны вернулись, резерв закрыт окончательно
-    await mgr().post(`/api/orders/${o.id}/lines/${o.lineId}/weight`).send({ actualKg: '588' }).expect(204);
+    // Резчик вводит вес и количество листов — все рулоны вернулись, резерв закрыт окончательно
+    await cut().post(`/api/orders/${o.id}/lines/${o.lineId}/fact`).send({ actualKg: '604', actualSheets: 4207 }).expect(200);
     expect(await hold(o.lineId)).toMatchObject({ status: 'done' });
     expect((await row(g))!).toMatchObject({ totalKg: '210.0', reservedWeightKg: '0.0', availableForSheetsKg: '210.0' });
     expect(await ledgerOk(g)).toBe(true);
@@ -233,12 +233,12 @@ describe('резчик', () => {
     const orders = [await workshop(g, 1000), await workshop(g, 1000), await workshop(g, 1000)];
     await take(cut(), rolls[0]!, [orders[0]!.lineId, orders[1]!.lineId]).expect(204);
     await take(cutter2, rolls[1]!, [orders[2]!.lineId]).expect(204);
-    // Одновременно: оба резчика вводят остаток, менеджер вводит вес, главный менеджер отменяет заказ, склад правит другой рулон
+    // Одновременно: оба резчика вводят остаток и вес листов, главный менеджер отменяет заказ, резчик берёт третий рулон
     const res = await Promise.all([
       remainder(cut(), rolls[0]!, '400'),
       remainder(cutter2, rolls[1]!, '560'),
-      mgr().post(`/api/orders/${orders[0]!.id}/lines/${orders[0]!.lineId}/weight`).send({ actualKg: '143' }),
-      mgr().post(`/api/orders/${orders[2]!.id}/lines/${orders[2]!.lineId}/weight`).send({ actualKg: '141' }),
+      cut().post(`/api/orders/${orders[0]!.id}/lines/${orders[0]!.lineId}/fact`).send({ actualKg: '143', actualSheets: 1000 }),
+      cutter2.post(`/api/orders/${orders[2]!.id}/lines/${orders[2]!.lineId}/fact`).send({ actualKg: '143.5', actualSheets: 1000 }),
       gm().post(`/api/orders/${orders[1]!.id}/cancel`).send({ reason: 'Клиент отказался' }),
       take(cut(), rolls[2]!, [orders[2]!.lineId]),
     ]);

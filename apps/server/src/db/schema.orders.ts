@@ -101,9 +101,21 @@ export const orderLines = pgTable(
     sheetLengthCm: numeric('sheet_length_cm', { precision: 6, scale: 1 }),
     sheets: integer('sheets'),
     theoreticalKg: numeric('theoretical_kg', { precision: 12, scale: 3 }),
+    /** Вес к оплате (Л-1): теоретический вес × 1,0075 для количества к оплате, три знака. */
+    billedKg: numeric('billed_kg', { precision: 14, scale: 3 }),
+    /** Количество листов к оплате (Л-6): заказано, затем факт или согласованное с клиентом. */
+    billedSheets: integer('billed_sheets'),
+    /** Факт резчика (Л-5): вес готовых листов (сверка) и их количество. */
     actualKg: numeric('actual_kg', { precision: 12, scale: 1 }),
+    actualSheets: integer('actual_sheets'),
     weighedAt: timestamp('weighed_at', { withTimezone: true }),
     weighedBy: uuid('weighed_by').references(() => users.id),
+    /**
+     * Проверка факта (Л-5, Л-6): none — факта нет; weight_recheck — вес вне допуска, нужна повторная
+     * проверка резчиком; weight_confirm — после проверки ждёт подтверждения менеджера;
+     * count_agree — количество вне допуска, нужно согласование с клиентом; ok — проверено.
+     */
+    factState: text('fact_state'),
     basePrice: bigint('base_price', { mode: 'number' }).notNull(),
     maxDiscount: bigint('max_discount', { mode: 'number' }).notNull(),
     minPrice: bigint('min_price', { mode: 'number' }),
@@ -129,6 +141,12 @@ export const orderLines = pgTable(
     ),
     check('order_lines_sheets_positive', sql`${t.sheets} is null or ${t.sheets} > 0`),
     check('order_lines_actual_check', sql`${t.actualKg} is null or (${t.kind} = 'sheets' and ${t.actualKg} > 0)`),
+    check(
+      'order_lines_fact_check',
+      sql`(${t.kind} = 'sheets') = (${t.factState} is not null and ${t.billedKg} is not null and ${t.billedSheets} is not null)
+          and (${t.factState} is null or ${t.factState} in ('none', 'weight_recheck', 'weight_confirm', 'count_agree', 'ok'))
+          and (${t.actualSheets} is null or ${t.actualSheets} > 0) and (${t.billedSheets} is null or ${t.billedSheets} > 0)`,
+    ),
     check('order_lines_money_check', sql`${t.price} > 0 and ${t.discount} >= 0 and ${t.sum} >= 0 and ${t.price} = ${t.basePrice} - ${t.discount}`),
   ],
 );
@@ -227,3 +245,67 @@ export const rollCutLines = pgTable(
     check('roll_cut_lines_share_check', sql`${t.shareKg} is null or ${t.shareKg} >= 0`),
   ],
 );
+
+// ======================= Готовые листы (Л-6, Л-7, docs/17) =======================
+
+/**
+ * Партия готовых листов: лишние листы, от которых клиент отказался (Л-6), приходят на склад
+ * сами, без подтверждения (Л-7). Одна партия на позицию заказа — повторный приход невозможен.
+ * Продажа партий — Этап 2 (Л-8).
+ */
+export const sheetBatches = pgTable(
+  'sheet_batches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** G-000001 — сквозная нумерация. */
+    number: text('number').notNull(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
+    sheetWidthCm: numeric('sheet_width_cm', { precision: 6, scale: 1 }).notNull(),
+    sheetLengthCm: numeric('sheet_length_cm', { precision: 6, scale: 1 }).notNull(),
+    densityGsm: integer('density_gsm').notNull(),
+    sheets: integer('sheets').notNull(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id),
+    lineId: uuid('line_id')
+      .notNull()
+      .references(() => orderLines.id),
+    cutterId: uuid('cutter_id').references(() => users.id),
+    status: text('status').notNull().default('available'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: uuid('created_by').references(() => users.id),
+  },
+  (t) => [
+    uniqueIndex('sheet_batches_number_key').on(t.number),
+    uniqueIndex('sheet_batches_line_key').on(t.lineId),
+    index('sheet_batches_product_idx').on(t.productId, t.status),
+    check('sheet_batches_sheets_check', sql`${t.sheets} > 0`),
+    check('sheet_batches_status_check', sql`${t.status} in ('available')`),
+  ],
+);
+
+/** История движения партии (Л-7). Только добавляется. */
+export const sheetBatchMoves = pgTable(
+  'sheet_batch_moves',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    batchId: uuid('batch_id')
+      .notNull()
+      .references(() => sheetBatches.id),
+    type: text('type').notNull(),
+    sheets: integer('sheets').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    byId: uuid('by_id').references(() => users.id),
+  },
+  (t) => [index('sheet_batch_moves_batch_idx').on(t.batchId, t.id), check('sheet_batch_moves_type_check', sql`${t.type} in ('receipt')`)],
+);
+
+/** Параметры программы (Л-6: порог по количеству листов). Изменения — в журнале. */
+export const appSettings = pgTable('app_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid('updated_by').references(() => users.id),
+});

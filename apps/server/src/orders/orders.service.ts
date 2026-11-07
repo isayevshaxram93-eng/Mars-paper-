@@ -6,8 +6,16 @@ import {
   managerFloor,
   priceUnitOf,
   reserveTenths,
+  billedWeightKg,
+  sheetCountWithin,
   sheetsWeightKg,
+  sheetsWeightRaw,
   sumByCount,
+  sumSheets,
+  weightDeviation,
+  DEFAULT_SHEET_COUNT_TOLERANCE,
+  type FactResult,
+  type SheetBatchView,
   sumByWeight,
   tenthsToKg,
   type ApprovalState,
@@ -72,6 +80,7 @@ interface Prepared extends LineInput {
   category: Category;
   terms: PriceTerms;
   theoreticalKg: string | null;
+  densityGsm: number | null;
   label: string;
 }
 
@@ -88,6 +97,31 @@ const fmt = (r: { width_cm: string; length_cm: string | null; sheets_per_pack: n
 const kg = (v: string | number | null | undefined): string | null => (v == null ? null : tenthsToKg(kgToTenths(String(v))));
 /** Число из numeric(…,1) или (…,3) без лишних нулей: «62.0» → «62». */
 const num = (v: string | null) => (v == null ? null : String(Number(v)));
+
+interface FactLine {
+  id: string;
+  kind: string;
+  state: string;
+  product_id: string;
+  format_id: string;
+  sheets: number;
+  sheet_width_cm: string;
+  sheet_length_cm: string;
+  density_gsm: number;
+  actual_kg: string | null;
+  actual_sheets: number | null;
+  billed_sheets: number;
+  fact_state: string;
+  price: number;
+  sum: number;
+  weighed_by: string | null;
+}
+
+interface Settled {
+  state: string;
+  sum: number;
+  billedSheets: number;
+}
 
 const ACTIVE: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issued'];
 
@@ -194,7 +228,7 @@ export class OrdersService {
       } else if (!(l.unitIds?.length || (l.count && l.count > 0))) {
         throw Errors.badRequest('Выберите рулоны или укажите количество');
       }
-      out.push({ ...l, category, terms, theoreticalKg, label: label(p, 'ru') });
+      out.push({ ...l, category, terms, theoreticalKg, densityGsm: p.density_gsm ?? null, label: label(p, 'ru') });
     }
     return out;
   }
@@ -227,7 +261,8 @@ export class OrdersService {
           ip,
         );
         qty = tenthsToKg(reserveTenths(l.theoreticalKg!));
-        sum = sumByWeight(l.theoreticalKg!, l.terms.basePrice - l.discount);
+        // Л-1: сумма по весу к оплате (теоретический × 1,0075), округление один раз.
+        sum = sumSheets(sheetsWeightRaw(l.sheetWidthCm!, l.sheetLengthCm!, l.densityGsm!, l.sheets!), l.terms.basePrice - l.discount);
       } else {
         await this.stock.lockGroups(tx, [l]);
         const ids = l.unitIds?.length ? l.unitIds : await this.stock.pickUnitsIn(tx, l.productId, l.formatId, l.count!);
@@ -248,10 +283,12 @@ export class OrdersService {
       needsApproval ||= check.needsApproval && !this.approvesPrices(ctx) && !kept;
       const { rows } = await tx.execute<{ id: string }>(sql`
         insert into order_lines (order_id, position, kind, product_id, format_id, pick, unit_count, sheet_width_cm, sheet_length_cm, sheets,
-                                 theoretical_kg, base_price, max_discount, min_price, discount, price, floor, needs_approval, sum, reservation_id)
+                                 theoretical_kg, billed_kg, billed_sheets, fact_state, base_price, max_discount, min_price, discount, price, floor, needs_approval, sum, reservation_id)
         values (${order.id}, ${startPosition + i}, ${l.kind}, ${l.productId}, ${l.formatId},
                 ${l.kind === 'sheets' ? null : l.unitIds?.length ? 'manual' : 'auto'}, ${unitCount},
                 ${l.sheetWidthCm}, ${l.sheetLengthCm}, ${l.sheets}, ${l.theoreticalKg},
+                ${l.kind === 'sheets' ? billedWeightKg(sheetsWeightRaw(l.sheetWidthCm!, l.sheetLengthCm!, l.densityGsm!, l.sheets!)) : null},
+                ${l.kind === 'sheets' ? l.sheets : null}, ${l.kind === 'sheets' ? 'none' : null},
                 ${l.terms.basePrice}, ${l.terms.maxDiscount}, ${l.terms.minPrice}, ${l.discount}, ${l.terms.basePrice - l.discount},
                 ${check.floor}, ${check.needsApproval}, ${sum}, ${reservationId}) returning id`);
       total += sum;
@@ -350,6 +387,7 @@ export class OrdersService {
       discount: number;
       needs_approval: boolean;
       actual_kg: string | null;
+      fact_state: string | null;
       theoretical_kg: string | null;
       price: number;
       sum: number;
@@ -526,53 +564,252 @@ export class OrdersService {
     });
   }
 
-  /**
-   * Фактический вес листов (О-2, У-3): менеджер вводит, сумма пересчитывается без подтверждения,
-   * история сохраняется. Резерв позиции пересчитывается по разделу 4.3 ТЗ.
-   */
-  async weigh(ctx: AuthContext, id: string, lineId: string, actualTenths: number, ip: string | null): Promise<void> {
-    if (!UUID.test(lineId)) throw Errors.notFound();
+  // ---------- Факт после резки (Л-5, Л-6, docs/17) ----------
+
+  /** Порог по количеству листов (Л-6), параметр настроек. */
+  async sheetCountTolerance(tx?: Tx): Promise<number> {
+    const q = sql`select value from app_settings where key = 'sheet_count_tolerance'`;
+    const { rows } = tx ? await tx.execute<{ value: unknown }>(q) : await this.db.execute<{ value: unknown }>(q);
+    const v = Number(rows[0]?.value);
+    return Number.isSafeInteger(v) && v >= 0 ? v : DEFAULT_SHEET_COUNT_TOLERANCE;
+  }
+
+  async setSheetCountTolerance(ctx: AuthContext, value: number, ip: string | null): Promise<void> {
     await this.db.transaction(async (tx) => {
-      const o = await this.lockOrder(tx, ctx, id);
-      if (!hasPermission(ctx.user, 'sheets_weight.all') && !hasPermission(ctx.user, 'sheets_weight.own')) throw Errors.forbidden();
-      if (o.status !== 'in_workshop' && o.status !== 'ready') throw Errors.badRequest('Вес вводится, пока заказ в цеху и не выдан');
-      const { rows } = await tx.execute<{ id: string; kind: string; state: string; product_id: string; format_id: string; actual_kg: string | null; price: number; sum: number; cuts: number }>(sql`
-        select l.id, l.kind, l.state, l.product_id, l.format_id, l.actual_kg, l.price, l.sum,
-               (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts
-          from order_lines l where l.id = ${lineId} and l.order_id = ${id}`);
-      const l = rows[0];
-      if (!l || l.kind !== 'sheets' || l.state !== 'open') throw Errors.notFound();
-      if (l.cuts === 0) throw Errors.badRequest('Резчик ещё не взял рулон для этого заказа');
-      await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
-      const actual = tenthsToKg(actualTenths);
-      const sum = sumByWeight(actual, Number(l.price));
-      await tx.execute(sql`update order_lines set actual_kg = ${actual}, weighed_at = now(), weighed_by = ${ctx.user.id}, sum = ${sum} where id = ${lineId}`);
-      await this.stock.recomputeLineHolds(tx, ctx, [lineId]);
-      const { rows: t } = await tx.execute<{ total: number; waiting: number }>(sql`
-        select coalesce(sum(sum), 0)::bigint as total,
-               count(*) filter (where kind = 'sheets' and actual_kg is null)::int as waiting
-          from order_lines where order_id = ${id} and state in ('open', 'issued')`);
-      const status: OrderStatus = o.status === 'in_workshop' && t[0]!.waiting === 0 ? 'ready' : o.status;
-      await tx.execute(sql`update orders set total = ${Number(t[0]!.total)}, status = ${status}, version = version + 1, updated_at = now() where id = ${id}`);
-      await this.event(tx, ctx, id, 'weighed', {
-        line: lineId,
-        before: kg(l.actual_kg),
-        actual,
-        sumBefore: Number(l.sum),
-        sum,
-        totalBefore: Number(o.total),
-        total: Number(t[0]!.total),
-      });
+      const before = await this.sheetCountTolerance(tx);
+      await tx.execute(sql`
+        insert into app_settings (key, value, updated_at, updated_by) values ('sheet_count_tolerance', ${JSON.stringify(value)}::jsonb, now(), ${ctx.user.id})
+        on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by`);
       await this.audit.write(tx, {
         actorId: ctx.user.id,
-        action: 'order.weighed',
-        objectType: 'order',
-        objectId: id,
-        oldValues: { kg: kg(l.actual_kg), total: Number(o.total) },
-        newValues: { kg: actual, total: Number(t[0]!.total) },
+        action: 'settings.changed',
+        objectType: 'settings',
+        oldValues: { sheetCountTolerance: before },
+        newValues: { sheetCountTolerance: value },
         ip,
       });
     });
+  }
+
+  private async factLine(tx: Tx, id: string, lineId: string): Promise<FactLine> {
+    if (!UUID.test(lineId)) throw Errors.notFound();
+    const { rows } = await tx.execute<FactLine & Record<string, unknown>>(sql`
+      select l.id, l.kind, l.state, l.product_id, l.format_id, l.sheets, l.sheet_width_cm, l.sheet_length_cm, p.density_gsm,
+             l.actual_kg, l.actual_sheets, l.billed_sheets, l.fact_state, l.price, l.sum, l.weighed_by
+        from order_lines l join products p on p.id = l.product_id where l.id = ${lineId} and l.order_id = ${id}`);
+    const l = rows[0];
+    if (!l || l.kind !== 'sheets' || l.state !== 'open') throw Errors.notFound();
+    return l;
+  }
+
+  /** Пересчёт итога и статуса: «Готов к выдаче», когда все листы прошли проверку факта. */
+  private async refreshTotal(tx: Tx, id: string, status: OrderStatus): Promise<{ total: number; status: OrderStatus }> {
+    const { rows: t } = await tx.execute<{ total: number; waiting: number }>(sql`
+      select coalesce(sum(sum), 0)::bigint as total,
+             count(*) filter (where kind = 'sheets' and fact_state <> 'ok')::int as waiting
+        from order_lines where order_id = ${id} and state in ('open', 'issued')`);
+    const next: OrderStatus = status === 'in_workshop' && t[0]!.waiting === 0 ? 'ready' : status;
+    await tx.execute(sql`update orders set total = ${Number(t[0]!.total)}, status = ${next}, version = version + 1, updated_at = now() where id = ${id}`);
+    return { total: Number(t[0]!.total), status: next };
+  }
+
+  /**
+   * Проверка количества (Л-6) после того, как вес в допуске или отклонение подтверждено:
+   * в пределах порога — к оплате фактическое количество, вес и сумма пересчитываются сами;
+   * сверх порога — согласование менеджера с клиентом.
+   */
+  private async settleCount(tx: Tx, l: FactLine, actualSheets: number): Promise<Settled> {
+    const tolerance = await this.sheetCountTolerance(tx);
+    if (!sheetCountWithin(actualSheets, l.sheets, tolerance)) {
+      await tx.execute(sql`update order_lines set fact_state = 'count_agree' where id = ${l.id}`);
+      return { state: 'count_agree', sum: Number(l.sum), billedSheets: l.billed_sheets };
+    }
+    return this.bill(tx, l, actualSheets);
+  }
+
+  /** Количество к оплате и сумма по Л-1; позиция проверена. */
+  private async bill(tx: Tx, l: FactLine, billedSheets: number): Promise<Settled> {
+    const raw = sheetsWeightRaw(String(Number(l.sheet_width_cm)), String(Number(l.sheet_length_cm)), l.density_gsm, billedSheets);
+    const sum = sumSheets(raw, Number(l.price));
+    await tx.execute(sql`
+      update order_lines set fact_state = 'ok', billed_sheets = ${billedSheets}, billed_kg = ${billedWeightKg(raw)}, sum = ${sum} where id = ${l.id}`);
+    return { state: 'ok', sum, billedSheets };
+  }
+
+  /**
+   * Резчик вводит факт (Л-5): вес готовых листов и их количество. Вес сравнивается с весом к оплате
+   * для этого количества (±2 кг). Вне допуска — повторная проверка резчиком, затем подтверждение
+   * менеджера. Вес резчика — только сверка: сумма считается по количеству (Л-1, Л-6).
+   */
+  async reportFact(ctx: AuthContext, id: string, lineId: string, input: { actualTenths: number; actualSheets: number }, ip: string | null): Promise<FactResult> {
+    if (!UUID.test(id)) throw Errors.notFound();
+    return this.db.transaction(async (tx) => {
+      const { rows: or } = await tx.execute<{ id: string; status: OrderStatus; total: number }>(sql`
+        select id, status, total from orders where id = ${id} for no key update`);
+      const o = or[0];
+      if (!o) throw Errors.notFound();
+      if (o.status !== 'in_workshop' && o.status !== 'ready') throw orderConflict('Заказ не в цеху');
+      const l = await this.factLine(tx, id, lineId);
+      // Факт вводит резчик, который резал эту позицию.
+      const { rows: mine } = await tx.execute<{ n: number }>(sql`
+        select count(*)::int as n from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id where cl.line_id = ${lineId} and c.cutter_id = ${ctx.user.id}`);
+      if (mine[0]!.n === 0) throw Errors.badRequest('Вы не брали рулон для этой позиции');
+      if (l.fact_state !== 'none' && l.fact_state !== 'weight_recheck') throw orderConflict('Факт по этой позиции уже введён');
+      await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
+      const raw = sheetsWeightRaw(String(Number(l.sheet_width_cm)), String(Number(l.sheet_length_cm)), l.density_gsm, input.actualSheets);
+      const dev = weightDeviation(input.actualTenths, raw);
+      const recheck = l.fact_state === 'weight_recheck';
+      await tx.execute(sql`
+        update order_lines set actual_kg = ${tenthsToKg(input.actualTenths)}, actual_sheets = ${input.actualSheets},
+               weighed_at = now(), weighed_by = ${ctx.user.id} where id = ${lineId}`);
+      let res: Settled;
+      if (dev.within) res = await this.settleCount(tx, l, input.actualSheets);
+      else {
+        const state = recheck ? 'weight_confirm' : 'weight_recheck';
+        await tx.execute(sql`update order_lines set fact_state = ${state} where id = ${lineId}`);
+        res = { state, sum: Number(l.sum), billedSheets: l.billed_sheets };
+      }
+      await this.stock.recomputeLineHolds(tx, ctx, [lineId]);
+      const t = await this.refreshTotal(tx, id, o.status);
+      const data = {
+        line: lineId,
+        recheck,
+        before: l.actual_kg === null ? null : { kg: kg(l.actual_kg), sheets: l.actual_sheets },
+        kg: tenthsToKg(input.actualTenths),
+        sheets: input.actualSheets,
+        ordered: l.sheets,
+        billedKg: billedWeightKg(raw),
+        diffKg: dev.diffKg,
+        state: res.state,
+        sumBefore: Number(l.sum),
+        sum: res.sum,
+        totalBefore: Number(o.total),
+        total: t.total,
+      };
+      await this.event(tx, ctx, id, 'fact', data);
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'order.fact_reported',
+        objectType: 'order',
+        objectId: id,
+        oldValues: data.before ?? undefined,
+        newValues: data,
+        ip,
+      });
+      return { state: res.state as FactResult['state'], diffKg: dev.diffKg, billedKg: billedWeightKg(raw) };
+    });
+  }
+
+  /** Менеджер заказа подтверждает отклонение веса после повторной проверки резчиком (Л-5). */
+  async confirmWeight(ctx: AuthContext, id: string, lineId: string, reason: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      this.requireFactRights(ctx);
+      const l = await this.factLine(tx, id, lineId);
+      if (l.fact_state !== 'weight_confirm') throw orderConflict('Подтверждение не требуется');
+      await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
+      const res = await this.settleCount(tx, l, l.actual_sheets!);
+      const t = await this.refreshTotal(tx, id, o.status);
+      await this.event(tx, ctx, id, 'weight_confirmed', { line: lineId, kg: kg(l.actual_kg), sheets: l.actual_sheets, reason, state: res.state, sum: res.sum, total: t.total });
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'order.weight_confirmed',
+        objectType: 'order',
+        objectId: id,
+        newValues: { line: lineId, kg: kg(l.actual_kg), state: res.state },
+        reason,
+        ip,
+      });
+    });
+  }
+
+  /**
+   * Согласование количества с клиентом (Л-6), когда отклонение больше порога:
+   * actual — клиент принимает факт (пересчёт); ordered — клиент берёт заказанное, лишние листы
+   * сами приходят на склад готовых листов отдельной партией (Л-7).
+   */
+  async agreeCount(ctx: AuthContext, id: string, lineId: string, accept: 'actual' | 'ordered', note: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      this.requireFactRights(ctx);
+      const l = await this.factLine(tx, id, lineId);
+      if (l.fact_state !== 'count_agree') throw orderConflict('Согласование не требуется');
+      const actual = l.actual_sheets!;
+      if (accept === 'ordered' && actual <= l.sheets) throw Errors.badRequest('Изготовлено не больше заказанного: клиент может принять только факт');
+      await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
+      const res = await this.bill(tx, l, accept === 'actual' ? actual : l.sheets);
+      const batch = accept === 'ordered' ? await this.surplusBatch(tx, ctx, o.id, l, actual - l.sheets) : null;
+      const t = await this.refreshTotal(tx, id, o.status);
+      await this.event(tx, ctx, id, 'count_agreed', {
+        line: lineId,
+        ordered: l.sheets,
+        made: actual,
+        accept,
+        billed: res.billedSheets,
+        surplus: batch ? actual - l.sheets : 0,
+        batch,
+        note,
+        sum: res.sum,
+        total: t.total,
+      });
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'order.count_agreed',
+        objectType: 'order',
+        objectId: id,
+        newValues: { line: lineId, accept, billed: res.billedSheets, batch },
+        reason: note,
+        ip,
+      });
+    });
+  }
+
+  /** Приход лишних листов партией (Л-7): без подтверждения кладовщика; одна партия на позицию. */
+  private async surplusBatch(tx: Tx, ctx: AuthContext, orderId: string, l: FactLine, sheets: number): Promise<string> {
+    const { rows: n } = await tx.execute<{ v: number }>(sql`
+      insert into document_sequences (prefix, next_value) values ('G', 2)
+      on conflict (prefix) do update set next_value = document_sequences.next_value + 1
+      returning next_value - 1 as v`);
+    const number = `G-${String(n[0]!.v).padStart(6, '0')}`;
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      insert into sheet_batches (number, product_id, sheet_width_cm, sheet_length_cm, density_gsm, sheets, order_id, line_id, cutter_id, created_by)
+      values (${number}, ${l.product_id}, ${l.sheet_width_cm}, ${l.sheet_length_cm}, ${l.density_gsm}, ${sheets}, ${orderId}, ${l.id}, ${l.weighed_by}, ${ctx.user.id})
+      returning id`);
+    await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${rows[0]!.id}, 'receipt', ${sheets}, ${ctx.user.id})`);
+    await this.audit.write(tx, {
+      actorId: ctx.user.id,
+      action: 'stock.sheet_batch_received',
+      objectType: 'sheet_batch',
+      objectId: rows[0]!.id,
+      newValues: { number, sheets, order: orderId },
+      ip: null,
+    });
+    return number;
+  }
+
+  private requireFactRights(ctx: AuthContext) {
+    if (!hasPermission(ctx.user, 'sheets_weight.all') && !hasPermission(ctx.user, 'sheets_weight.own')) throw Errors.forbidden();
+  }
+
+  /** Партии готовых листов на складе (Л-7). */
+  async sheetBatches(ctx: AuthContext): Promise<SheetBatchView[]> {
+    const { rows } = await this.pool.query(
+      `select b.id, b.number, b.sheets, b.sheet_width_cm, b.sheet_length_cm, b.density_gsm, b.created_at, o.number as order_number,
+              m.name as m_name, t.name as t_name, u.full_name as cutter
+         from sheet_batches b join products p on p.id = b.product_id join manufacturers m on m.id = p.manufacturer_id
+         join material_types t on t.id = p.type_id join orders o on o.id = b.order_id left join users u on u.id = b.cutter_id
+        where b.status = 'available' order by b.created_at desc limit 500`,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      label: label({ m_name: r.m_name, t_name: r.t_name, density_gsm: r.density_gsm }, ctx.user.locale),
+      size: `${Number(r.sheet_width_cm)}×${Number(r.sheet_length_cm)} ${UNITS[ctx.user.locale].cm}`,
+      sheets: r.sheets,
+      orderNumber: r.order_number,
+      cutter: r.cutter,
+      createdAt: r.created_at.toISOString(),
+    }));
   }
 
   /** Продление срока резерва главным менеджером (З6-1, С5-4). */
@@ -656,7 +893,7 @@ export class OrdersService {
       const pick = lines.filter((l) => lineIds.includes(l.id));
       if (pick.length !== new Set(lineIds).size) throw Errors.notFound();
       if (pick.some((l) => l.state !== 'open')) throw orderConflict('Позиция уже выдана');
-      if (pick.some((l) => l.kind === 'sheets' && l.actual_kg === null)) throw Errors.badRequest('Сначала нужен фактический вес листов');
+      if (pick.some((l) => l.kind === 'sheets' && l.fact_state !== 'ok')) throw Errors.badRequest('Сначала резчик вводит вес и количество листов, отклонения согласуются');
       await this.stock.lockGroups(tx, pick.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
       const issued: Array<Record<string, unknown>> = [];
       for (const l of pick) {
@@ -830,7 +1067,9 @@ export class OrdersService {
       const us = units.filter((u) => u.res === l.reservation_id).map((u) => ({ id: u.id, number: u.number, weightKg: kg(u.kg)!, state: u.state }));
       const unitsKg = us.reduce((s, u) => s + kgToTenths(u.weightKg), 0);
       const weightKg =
-        l.kind === 'sheets' ? (l.actual_kg ? kg(l.actual_kg) : String(Number(l.theoretical_kg).toFixed(3))) : l.kind === 'rolls' ? tenthsToKg(unitsKg) : tenthsToKg(unitsKg);
+        l.kind === 'sheets' ? String(Number(l.billed_kg).toFixed(3)) : tenthsToKg(unitsKg);
+      const factRaw =
+        l.kind === 'sheets' && l.actual_sheets ? sheetsWeightRaw(num(l.sheet_width_cm)!, num(l.sheet_length_cm)!, l.density_gsm, l.actual_sheets) : null;
       return {
         id: l.id,
         position: l.position,
@@ -847,6 +1086,12 @@ export class OrdersService {
         sheets: l.sheets,
         theoreticalKg: l.theoretical_kg,
         actualKg: kg(l.actual_kg),
+        actualSheets: l.actual_sheets,
+        billedKg: l.kind === 'sheets' ? String(Number(l.billed_kg).toFixed(3)) : null,
+        billedSheets: l.billed_sheets,
+        factState: l.fact_state,
+        factBilledKg: factRaw !== null ? billedWeightKg(factRaw) : null,
+        deviationKg: factRaw !== null && l.actual_kg ? weightDeviation(kgToTenths(l.actual_kg), factRaw).diffKg : null,
         weighedAt: l.weighed_at?.toISOString() ?? null,
         weighedBy: l.weighed_name,
         weightKg,
@@ -899,7 +1144,7 @@ export class OrdersService {
       reserveExpired: reserveUntil !== null && reserveUntil.getTime() < Date.now(),
       total: Number(o.total),
       totalKg: tenthsToKg(
-        lineViews.filter((l) => l.state !== 'cancelled').reduce((s, l) => s + (l.kind === 'packs' ? 0 : kgToTenths(l.kind === 'sheets' ? (l.actualKg ?? tenthsToKg(reserveTenths(l.theoreticalKg!))) : l.weightKg!)), 0),
+        lineViews.filter((l) => l.state !== 'cancelled').reduce((s, l) => s + (l.kind === 'packs' ? 0 : kgToTenths(l.kind === 'sheets' ? tenthsToKg(reserveTenths(l.billedKg!)) : l.weightKg!)), 0),
       ),
       createdAt: o.created_at.toISOString(),
       createdBy: o.created_name,
@@ -913,7 +1158,7 @@ export class OrdersService {
         cancel: mine && (status === 'placed' || status === 'ready' || status === 'in_workshop') && !issuedAny && (all || (!o.workshop_at && status !== 'in_workshop')),
         toWorkshop: mine && status === 'placed' && sheetsOpen && (o.approval === 'none' || o.approval === 'approved'),
         returnFromWorkshop: all && status === 'in_workshop' && !anyCut,
-        weigh: canWeigh && (status === 'in_workshop' || status === 'ready'),
+        resolveFact: canWeigh && (status === 'in_workshop' || status === 'ready'),
         requestChange: !all && mine && (status === 'in_workshop' || (status === 'ready' && Boolean(o.workshop_at))) && !issuedAny && !req[0],
         decide: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide'),
         issue: hasPermission(ctx.user, 'issue.goods') && (status === 'ready' || status === 'partially_issued'),
