@@ -361,10 +361,16 @@
   padding-top: 10px;
   border-top: 1px solid var(--rule);
 }
+/* Заголовок внутри карточки выбора, а не на её рамке. */
 .pick-legend {
+  float: left;
+  width: 100%;
   font-size: 15px;
   font-weight: 600;
-  padding: 0 0 6px;
+  padding: 14px 18px 4px;
+}
+.pick-legend + * {
+  clear: both;
 }
 
 @media (max-width: 1180px) {

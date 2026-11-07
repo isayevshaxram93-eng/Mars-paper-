@@ -311,7 +311,11 @@ export class OrdersService {
     }
   }
 
-  /** Строка заказа под замком; проверка «свой заказ». */
+  /**
+   * Строка заказа под замком; проверка «свой заказ». Замок «no key update»: он не мешает складу
+   * дописывать историю заказа (ссылка на заказ), поэтому ввод остатка резчиком и ввод веса
+   * менеджером в одну секунду не ждут друг друга по кругу.
+   */
   private async lockOrder(tx: Tx, ctx: AuthContext, id: string) {
     if (!UUID.test(id)) throw Errors.notFound();
     const { rows } = await tx.execute<{
@@ -325,7 +329,7 @@ export class OrdersService {
       reserve_days: number;
       total: number;
       workshop_at: Date | null;
-    }>(sql`select id, number, status, approval, manager_id, client_id, version, reserve_days, total, workshop_at from orders where id = ${id} for update`);
+    }>(sql`select id, number, status, approval, manager_id, client_id, version, reserve_days, total, workshop_at from orders where id = ${id} for no key update`);
     const o = rows[0];
     if (!o) throw Errors.notFound();
     if (!(await this.ownCheck(ctx, o))) throw Errors.notFound();
@@ -589,7 +593,7 @@ export class OrdersService {
   private async lockOrderForWarehouse(tx: Tx, id: string) {
     if (!UUID.test(id)) throw Errors.notFound();
     const { rows } = await tx.execute<{ id: string; number: string; status: OrderStatus; approval: ApprovalState; total: number }>(sql`
-      select id, number, status, approval, total from orders where id = ${id} for update`);
+      select id, number, status, approval, total from orders where id = ${id} for no key update`);
     if (!rows[0]) throw Errors.notFound();
     return rows[0];
   }

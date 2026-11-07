@@ -817,7 +817,7 @@ export class StockService {
              (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts
         from order_lines l join reservations r on r.id = l.reservation_id
        where l.id in (${sql.join(lineIds.map((i) => sql`${i}::uuid`), sql`, `)}) and l.kind = 'sheets'
-       for update of r`);
+       for no key update of r`);
     for (const l of rows) {
       if (l.res_status !== 'active') continue;
       const base = l.actual_kg !== null ? kgToTenths(l.actual_kg) : reserveTenths(l.theoretical_kg);
@@ -843,7 +843,7 @@ export class StockService {
     if (!g[0]) throw Errors.notFound();
     await this.lockGroup(tx, g[0].product_id, g[0].format_id);
     const { rows } = await tx.execute<{ id: string; kind: string; status: string; weight_kg: string | null; order_id: string | null; expires_at: Date | null }>(sql`
-      select id, kind, status, weight_kg, order_id, expires_at from reservations where id = ${id} for update`);
+      select id, kind, status, weight_kg, order_id, expires_at from reservations where id = ${id} for no key update`);
     return rows[0]!;
   }
 
