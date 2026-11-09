@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
-import { pricedProduct, sheetsLine } from './orders-helpers';
+import { pricedProduct, sheetsLine, payAll } from './orders-helpers';
 
 type G = { productId: string; formatId: string };
 
@@ -448,6 +448,7 @@ describe('заказы', () => {
     v = await order(o.body.id);
     expect(v.lines[0]).toMatchObject({ weightKg: '520.0', sum: 5_200_000 });
     expect(v.events[0]).toMatchObject({ type: 'unit_swapped' });
+    await payAll(agents.cashier, clientId); // Ф8-2: выдаётся оплаченное
     // Частичная выдача: сначала рулон; одновременно двое — выдаётся один раз
     const [x, y] = await Promise.all([
       wh().post(`/api/orders/${o.body.id}/issue`).send({ lineIds: [rl.id] }),

@@ -1,0 +1,141 @@
+/**
+ * Финансы — ТЗ 1.1, раздел 3.5; решения Ф8-1…Ф8-10 (docs/16). Суммы — целые сумы (Ц4-2).
+ */
+
+/** Способы оплаты (№18). Валюта не принимается, пока не утверждены валютные правила (Ц4-2). */
+export const PAYMENT_METHODS = ['cash', 'bank', 'card'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/** Наибольшая сумма одной операции — защита от опечатки лишними нулями (10 млрд сум). */
+export const MAX_PAYMENT = 10_000_000_000;
+export const MAX_CREDIT_DAYS = 365;
+
+/**
+ * Состояние оплаты заказа (ТЗ 1.1, раздел 3.4, Предложено): не оплачен; предоплата — оплачена часть
+ * до выдачи; оплачен; долг — выдано больше, чем оплачено (Ф8-1).
+ */
+export const PAY_STATES = ['unpaid', 'prepaid', 'paid', 'debt'] as const;
+export type PayState = (typeof PAY_STATES)[number];
+
+/** Продажа в долг (Ф8-2…Ф8-4). */
+export const CREDIT_STATES = ['none', 'requested', 'approved', 'rejected'] as const;
+export type CreditState = (typeof CREDIT_STATES)[number];
+
+/** Деньги по заказу — то, что видит сотрудник (раздел «Главная цель» Шага 8). */
+export interface OrderMoney {
+  total: number;
+  paid: number;
+  /** Осталось оплатить: сумма − оплачено (не меньше 0). */
+  left: number;
+  /** Стоимость выданного товара. */
+  issuedValue: number;
+  /** Долг: выдано − оплачено (Ф8-1). */
+  debt: number;
+  payState: PayState;
+  credit: CreditState;
+  creditDays: number | null;
+  dueAt: string | null;
+  overdue: boolean;
+  /** Разрешена ли выдача оставшихся позиций сейчас (Ф8-2). */
+  issueAllowed: boolean;
+}
+
+export interface ClientFinanceOrder extends OrderMoney {
+  id: string;
+  number: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface PaymentView {
+  id: string;
+  number: string;
+  clientId: string;
+  clientName: string;
+  amount: number;
+  method: PaymentMethod;
+  note: string | null;
+  status: 'posted' | 'cancelled';
+  receivedAt: string;
+  receivedBy: string | null;
+  cancelReason: string | null;
+  cancelledBy: string | null;
+  /** Куда пошли деньги в момент оплаты: заказы и аванс. */
+  applied: Array<{ orderNumber: string; amount: number }>;
+}
+
+export interface RefundView {
+  id: string;
+  number: string;
+  clientId: string;
+  clientName: string;
+  amount: number;
+  reason: string;
+  status: 'requested' | 'approved' | 'rejected' | 'paid';
+  method: PaymentMethod | null;
+  requestedAt: string;
+  requestedBy: string | null;
+  decidedBy: string | null;
+  decisionNote: string | null;
+  paidBy: string | null;
+  paidAt: string | null;
+}
+
+/** Финансовая карточка клиента: сколько должен, сколько оплатил, аванс, лимит. */
+export interface ClientFinance {
+  clientId: string;
+  clientName: string;
+  creditLimit: number;
+  creditDays: number;
+  /** Использовано лимита: долг + неоплаченные заказы в долг (R-148, без двойного счёта). */
+  creditUsed: number;
+  debt: number;
+  overdueDebt: number;
+  /** Осталось оплатить по всем действующим заказам. */
+  unpaid: number;
+  /** Аванс: деньги клиента, не зачтённые в заказы и не ждущие возврата. */
+  advance: number;
+  paidTotal: number;
+  orders: ClientFinanceOrder[];
+  payments: PaymentView[];
+  refunds: RefundView[];
+  can: { receive: PaymentMethod[]; setCredit: boolean; requestRefund: boolean };
+}
+
+export interface ClientMoneyRow {
+  id: string;
+  name: string;
+  phone: string;
+  debt: number;
+  unpaid: number;
+  advance: number;
+  overdue: boolean;
+}
+
+export interface PaymentResult {
+  id: string;
+  number: string;
+  applied: Array<{ orderNumber: string; amount: number }>;
+  advance: number;
+}
+
+export interface DayPayments {
+  day: string;
+  total: number;
+  byMethod: Record<PaymentMethod, number>;
+  items: PaymentView[];
+}
+
+export interface FinanceAttention {
+  creditRequests: Array<{ orderId: string; number: string; clientName: string; left: number; creditUsed: number; creditLimit: number; overdue: boolean }>;
+  refundRequests: RefundView[];
+  refundsToPay: RefundView[];
+  overdue: Array<{ orderId: string; number: string; clientName: string; debt: number; dueAt: string }>;
+  dueSoon: Array<{ orderId: string; number: string; clientName: string; debt: number; dueAt: string }>;
+  receivedToday: { count: number; total: number };
+}
+
+/** Какими способами сотрудник принимает оплату (№19, Ф8-6). */
+export function receiveMethods(perms: { cash: boolean; bank: boolean; card: boolean }): PaymentMethod[] {
+  return PAYMENT_METHODS.filter((m) => perms[m]);
+}

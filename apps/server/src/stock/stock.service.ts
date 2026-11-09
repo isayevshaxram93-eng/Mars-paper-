@@ -476,6 +476,7 @@ export class StockService {
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
         where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status = 'in_workshop'
+          and l.sheets > l.batch_sheets
         order by o.urgent desc, o.workshop_at, l.position`,
     );
     const { rows: links } = await this.pool.query<{ unit_id: string; line_id: string }>(
@@ -493,7 +494,7 @@ export class StockService {
       : { rows: [] as Array<Record<string, never>> };
     // Л-5: вес и количество листов вводит резчик, который резал позицию.
     const { rows: facts } = await this.pool.query(
-      `select l.id, l.order_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.fact_state, l.actual_kg, l.actual_sheets,
+      `select l.id, l.order_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.fact_state, l.actual_kg, l.actual_sheets, l.made_before, l.made_before_kg, l.batch_sheets,
               o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
@@ -501,6 +502,17 @@ export class StockService {
           and exists (select 1 from roll_cut_lines cl join roll_cuts k on k.id = cl.cut_id where cl.line_id = l.id and k.cutter_id = $1)
         order by o.urgent desc, o.workshop_at, l.position`,
       [ctx.user.id],
+    );
+    // Целые рулоны, проданные с резкой (решения 5, 6): режется весь рулон клиента.
+    const { rows: rollCuts } = await this.pool.query(
+      `select l.id, l.order_id, l.reservation_id, l.sheet_width_cm, l.sheet_length_cm, o.number, o.urgent, c.name as client
+         from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
+        where l.kind = 'rolls' and l.state = 'open' and l.fact_state = 'none' and o.status = 'in_workshop'
+        order by o.urgent desc, o.workshop_at, l.position`,
+    );
+    const { rows: rollUnits } = await this.pool.query(
+      `select number, current_weight_kg, reservation_id from stock_units where reservation_id = any($1::uuid[]) order by number`,
+      [rollCuts.map((l) => l.reservation_id)],
     );
     const cm = UNITS[ctx.user.locale].cm;
     const toLine = (l: { id: string; sheet_width_cm: string; sheet_length_cm: string; sheets: number; number: string; urgent: boolean; client: string; reserved: string }) => ({
@@ -539,7 +551,19 @@ export class StockService {
         ...toLine(l),
         orderId: l.order_id,
         recheck: l.fact_state === 'weight_recheck',
-        previous: l.actual_kg ? { kg: kg(l.actual_kg)!, sheets: l.actual_sheets } : null,
+        // При повторной проверке — что ввёл резчик в прошлый раз (без изготовленного до дорезки).
+        previous: l.actual_kg ? { kg: tenthsToKg(kgToTenths(l.actual_kg) - kgToTenths(l.made_before_kg ?? '0')), sheets: l.actual_sheets - l.made_before } : null,
+        madeBefore: l.made_before,
+        batchSheets: l.batch_sheets,
+      })),
+      rollCuts: rollCuts.map((l) => ({
+        orderId: l.order_id,
+        lineId: l.id,
+        orderNumber: l.number,
+        urgent: l.urgent,
+        clientName: l.client,
+        sheet: `${Number(l.sheet_width_cm)}×${Number(l.sheet_length_cm)} ${cm}`,
+        units: rollUnits.filter((u) => u.reservation_id === l.reservation_id).map((u) => ({ number: u.number, weightKg: kg(u.current_weight_kg)! })),
       })),
     };
   }
@@ -837,7 +861,7 @@ export class StockService {
       open_cuts: number;
       cuts: number;
     }>(sql`
-      select l.id, l.state, l.theoretical_kg, l.actual_kg, l.reservation_id, r.status as res_status,
+      select l.id, l.state, coalesce(l.cut_theoretical_kg, l.theoretical_kg) as theoretical_kg, l.actual_kg, l.reservation_id, r.status as res_status,
              coalesce((select sum(cl.share_kg) from roll_cut_lines cl where cl.line_id = l.id and cl.share_kg is not null), 0) as covered,
              (select count(*)::int from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id where cl.line_id = l.id and c.returned_at is null) as open_cuts,
              (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts

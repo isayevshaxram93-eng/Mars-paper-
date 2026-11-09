@@ -42,3 +42,11 @@ export async function workshopOrder(manager: Agent, clientId: string, g: { produ
   const view = (await manager.get(`/api/orders/${o.body.id}`).expect(200)).body;
   return { orderId: o.body.id as string, lineId: view.lines[0].id as string };
 }
+
+/** Касса: клиент платит всё, что должен по заказам (Ф8-5, Ф8-9). Вымышленные деньги. */
+export async function payAll(cashier: Agent, clientId: string): Promise<void> {
+  const f = (await cashier.get(`/api/finance/clients/${clientId}`).expect(200)).body as { unpaid: number };
+  if (f.unpaid > 0) {
+    await cashier.post('/api/finance/payments').send({ clientId, amount: f.unpaid, method: 'cash', idempotencyKey: `t-${Date.now()}-${Math.random().toString(36).slice(2, 12)}` }).expect(201);
+  }
+}

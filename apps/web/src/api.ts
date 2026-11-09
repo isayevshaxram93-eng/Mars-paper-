@@ -38,6 +38,12 @@ import type {
   FactResult,
   SheetBatchView,
   CorrectionKind,
+  ClientFinance,
+  ClientMoneyRow,
+  DayPayments,
+  FinanceAttention,
+  PaymentMethod,
+  PaymentResult,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -241,8 +247,22 @@ export const api = {
   fromWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop/return`),
   reportFact: (id: string, lineId: string, actualKg: string, actualSheets: number) => call<FactResult>('POST', `/orders/${id}/lines/${lineId}/fact`, { actualKg, actualSheets }),
   confirmWeight: (id: string, lineId: string, reason: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/confirm-weight`, { reason }),
-  agreeCount: (id: string, lineId: string, accept: 'actual' | 'ordered', note: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/agree-count`, { accept, note }),
-  sheetBatches: (signal?: AbortSignal) => call<SheetBatchView[]>('GET', '/sheet-batches', undefined, signal),
+  agreeCount: (id: string, lineId: string, accept: 'actual' | 'ordered' | 'recut', note: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/agree-count`, { accept, note }),
+  sheetBatches: (signal?: AbortSignal, f?: { productId: string; w: string; l: string }) =>
+    call<SheetBatchView[]>('GET', f ? `/sheet-batches?${new URLSearchParams(f)}` : '/sheet-batches', undefined, signal),
+  requestCredit: (id: string) => call<{ credit: 'approved' | 'requested' }>('POST', `/orders/${id}/credit`),
+  decideCredit: (id: string, approve: boolean, days: number | null, note: string | null) => call<void>('POST', `/orders/${id}/credit/decide`, { approve, days, note }),
+  // ---------- Финансы (Шаг 8) ----------
+  financeClients: (q: string, signal?: AbortSignal) => call<ClientMoneyRow[]>('GET', `/finance/clients?q=${encodeURIComponent(q)}`, undefined, signal),
+  financeClient: (id: string, signal?: AbortSignal) => call<ClientFinance>('GET', `/finance/clients/${id}`, undefined, signal),
+  receivePayment: (body: { clientId: string; amount: number; method: PaymentMethod; note: string | null; idempotencyKey: string }) => call<PaymentResult>('POST', '/finance/payments', body),
+  cancelPayment: (id: string, reason: string) => call<void>('POST', `/finance/payments/${id}/cancel`, { reason }),
+  dayPayments: (signal?: AbortSignal) => call<DayPayments>('GET', '/finance/payments', undefined, signal),
+  requestRefund: (body: { clientId: string; amount: number; reason: string; idempotencyKey: string }) => call<{ id: string }>('POST', '/finance/refunds', body),
+  decideRefund: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/finance/refunds/${id}/decide`, { approve, note }),
+  payRefund: (id: string, method: PaymentMethod) => call<void>('POST', `/finance/refunds/${id}/pay`, { method }),
+  setCredit: (clientId: string, limit: number, days: number) => call<void>('PUT', `/finance/clients/${clientId}/credit`, { limit, days }),
+  financeAttention: (signal?: AbortSignal) => call<FinanceAttention>('GET', '/finance/attention', undefined, signal),
   decidePrice: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/approval`, { approve, note }),
   requestChange: (id: string, reason: string) => call<void>('POST', `/orders/${id}/change-request`, { reason }),
   decideChange: (id: string, decision: 'return' | 'cancel' | 'reject', note: string | null) =>
@@ -301,6 +321,7 @@ export interface LineBody {
   sheetWidthCm?: string | null;
   sheetLengthCm?: string | null;
   sheets?: number | null;
+  batchIds?: string[] | null;
   discount: number;
 }
 export interface OrderBody {
@@ -318,6 +339,8 @@ export interface IssueOrder {
   urgent: boolean;
   clientName: string;
   managerName: string | null;
+  issueAllowed: boolean;
+  wholeOnly: boolean;
   lines: Array<{
     id: string;
     kind: LineKind;

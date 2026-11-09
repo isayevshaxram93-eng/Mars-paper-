@@ -1,4 +1,5 @@
 import { BILLED_KG, billedWeightRaw } from './catalog';
+import type { OrderMoney } from './finance';
 
 /**
  * Заказы — ТЗ 1.1, разделы 3.4, 4, 7; решения З6-1…З6-6 (docs/14), Ц4-1…Ц4-4 (docs/12).
@@ -149,6 +150,9 @@ export interface FactResult {
 /** Партия готовых листов на складе (Л-7). */
 export interface SheetBatchView {
   id: string;
+  productId: string;
+  widthCm: string;
+  lengthCm: string;
   number: string;
   label: string;
   size: string;
@@ -185,6 +189,11 @@ export interface OrderLineView {
   /** Количество листов к оплате (Л-6). */
   billedSheets: number | null;
   factState: FactState | null;
+  /** Листы из готовых партий склада в позиции (Л-8): продаются целыми партиями. */
+  batchSheets: number;
+  batches: Array<{ id: string; number: string; sheets: number; status: string }>;
+  /** Дорезка недостачи (решение 9): изготовлено до дорезки. */
+  madeBefore: number;
   /** Вес к оплате для фактического количества и отклонение веса резчика от него (Л-5). */
   factBilledKg: string | null;
   deviationKg: string | null;
@@ -234,6 +243,8 @@ export interface OrderView {
   reserveUntil: string | null;
   reserveExpired: boolean;
   total: number;
+  /** Оплачено, осталось, долг, разрешена ли выдача (Ф8-1, Ф8-2). */
+  money: OrderMoney;
   totalKg: string;
   createdAt: string;
   createdBy: string | null;
@@ -250,6 +261,9 @@ export interface OrderView {
     returnFromWorkshop: boolean;
     /** Подтвердить отклонение веса или согласовать количество (Л-5, Л-6). */
     resolveFact: boolean;
+    /** Продажа в долг: запросить (менеджер) и решить (главный менеджер), Ф8-2…Ф8-4. */
+    requestCredit: boolean;
+    decideCredit: boolean;
     requestChange: boolean;
     decide: boolean;
     issue: boolean;

@@ -23,7 +23,7 @@ export interface TestApp {
 
 export async function createTestApp(): Promise<TestApp> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = configureApp(moduleRef.createNestApplication({ logger: false }));
+  const app = configureApp(moduleRef.createNestApplication({ logger: process.env.TEST_LOG ? ['error'] : false }));
   await app.init();
   return { app, pool: app.get<Pool>(PG_POOL), close: () => app.close() };
 }

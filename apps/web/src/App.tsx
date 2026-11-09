@@ -15,6 +15,7 @@ import { CutterScreen } from './screens/stock/CutterScreen';
 import { WarehouseScreen, type WarehousePanel } from './screens/stock/WarehouseScreen';
 import { StaffScreen, type StaffPanel } from './screens/Staff';
 import { OrdersScreen, panelFromHash, type OrdersPanel } from './screens/orders/OrdersScreen';
+import { PaymentsScreen } from './screens/payments/PaymentsScreen';
 import { Shell, useScreen } from './Shell';
 import { errorText } from './ui';
 
@@ -75,6 +76,7 @@ function Workspace({ me }: { me: Me }) {
       {screen === 'orders' && <OrdersScreen me={me} panel={ordersPanel} setPanel={setOrdersPanel} />}
       {screen === 'catalog' && <CatalogScreen me={me} panel={catalogPanel} setPanel={setCatalogPanel} />}
       {screen === 'warehouse' && <WarehouseScreen me={me} panel={warehousePanel} setPanel={setWarehousePanel} />}
+      {screen === 'payments' && <PaymentsScreen me={me} />}
       {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
       {screen === 'journal' && <JournalScreen />}
       {screen === 'profile' && <ProfileScreen me={me} go={go} />}

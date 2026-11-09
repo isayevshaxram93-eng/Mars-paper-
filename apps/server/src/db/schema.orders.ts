@@ -46,6 +46,14 @@ export const orders = pgTable(
     reserveDays: integer('reserve_days').notNull().default(3),
     /** Итог заказа, целые сумы (Ц4-2). */
     total: bigint('total', { mode: 'number' }).notNull().default(0),
+    /** Продажа в долг (Ф8-2…Ф8-4): none — без долга; requested — ждёт главного менеджера; approved; rejected. */
+    credit: text('credit').notNull().default('none'),
+    /** Срок оплаты в днях после выдачи (Ф8-3): из карточки клиента или решения главного менеджера. */
+    creditDays: integer('credit_days'),
+    /** Кто разрешил долг сверх лимита; пусто — в пределах лимита (автоматически). */
+    creditBy: uuid('credit_by').references(() => users.id),
+    /** Срок оплаты долга: дата выдачи + дни (Ф8-1, Ф8-3). */
+    dueAt: timestamp('due_at', { withTimezone: true }),
     /** Номер версии — защита от одновременного изменения одного заказа. */
     version: integer('version').notNull().default(1),
     idempotencyKey: text('idempotency_key'),
@@ -70,6 +78,7 @@ export const orders = pgTable(
     check('orders_approval_check', sql`${t.approval} in ('none', 'pending', 'approved', 'rejected')`),
     check('orders_days_check', sql`${t.reserveDays} in (1, 3, 7)`),
     check('orders_total_check', sql`${t.total} >= 0`),
+    check('orders_credit_check', sql`${t.credit} in ('none', 'requested', 'approved', 'rejected') and (${t.creditDays} is null or ${t.creditDays} between 0 and 365)`),
     check('orders_cancel_check', sql`(${t.status} = 'cancelled') = (${t.cancelReason} is not null)`),
   ],
 );
@@ -105,6 +114,13 @@ export const orderLines = pgTable(
     billedKg: numeric('billed_kg', { precision: 14, scale: 3 }),
     /** Количество листов к оплате (Л-6): заказано, затем факт или согласованное с клиентом. */
     billedSheets: integer('billed_sheets'),
+    /** Листы из готовых партий склада в этой позиции (Л-8, смешанный заказ); остальное режется. */
+    batchSheets: integer('batch_sheets').notNull().default(0),
+    /** Теоретический вес части на резку — по нему резерв бумаги (решение 3). */
+    cutTheoreticalKg: numeric('cut_theoretical_kg', { precision: 12, scale: 3 }),
+    /** Дорезка недостачи (решение 9): уже изготовлено до дорезки. */
+    madeBefore: integer('made_before').notNull().default(0),
+    madeBeforeKg: numeric('made_before_kg', { precision: 12, scale: 1 }).notNull().default('0'),
     /** Факт резчика (Л-5): вес готовых листов (сверка) и их количество. */
     actualKg: numeric('actual_kg', { precision: 12, scale: 1 }),
     actualSheets: integer('actual_sheets'),
@@ -137,15 +153,18 @@ export const orderLines = pgTable(
     check('order_lines_pick_check', sql`(${t.kind} = 'sheets') = (${t.pick} is null) and (${t.pick} is null or ${t.pick} in ('manual', 'auto'))`),
     check(
       'order_lines_sheets_check',
-      sql`(${t.kind} = 'sheets') = (${t.sheets} is not null and ${t.sheetWidthCm} is not null and ${t.sheetLengthCm} is not null and ${t.theoreticalKg} is not null)`,
+      sql`(${t.kind} = 'sheets') = (${t.sheets} is not null and ${t.theoreticalKg} is not null) and (${t.kind} = 'packs') <= (${t.sheetWidthCm} is null) and (${t.sheetWidthCm} is null) = (${t.sheetLengthCm} is null) and (${t.kind} <> 'sheets' or ${t.sheetWidthCm} is not null)`,
     ),
     check('order_lines_sheets_positive', sql`${t.sheets} is null or ${t.sheets} > 0`),
-    check('order_lines_actual_check', sql`${t.actualKg} is null or (${t.kind} = 'sheets' and ${t.actualKg} > 0)`),
+    check('order_lines_actual_check', sql`${t.actualKg} is null or ((${t.kind} = 'sheets' or ${t.sheetWidthCm} is not null) and ${t.actualKg} > 0)`),
     check(
       'order_lines_fact_check',
-      sql`(${t.kind} = 'sheets') = (${t.factState} is not null and ${t.billedKg} is not null and ${t.billedSheets} is not null)
+      sql`(${t.kind} = 'sheets') = (${t.billedKg} is not null and ${t.billedSheets} is not null)
           and (${t.factState} is null or ${t.factState} in ('none', 'weight_recheck', 'weight_confirm', 'count_agree', 'ok'))
-          and (${t.actualSheets} is null or ${t.actualSheets} > 0) and (${t.billedSheets} is null or ${t.billedSheets} > 0)`,
+          and ((${t.kind} = 'sheets') <= (${t.factState} is not null))
+          and (${t.kind} <> 'rolls' or (${t.factState} is not null) = (${t.sheetWidthCm} is not null))
+          and (${t.actualSheets} is null or ${t.actualSheets} > 0) and (${t.billedSheets} is null or ${t.billedSheets} > 0)
+          and ${t.batchSheets} >= 0 and ${t.madeBefore} >= 0 and (${t.sheets} is null or ${t.batchSheets} <= ${t.sheets})`,
     ),
     check('order_lines_money_check', sql`${t.price} > 0 and ${t.discount} >= 0 and ${t.sum} >= 0 and ${t.price} = ${t.basePrice} - ${t.discount}`),
   ],
@@ -189,7 +208,7 @@ export const orderRequests = pgTable(
   },
   (t) => [
     uniqueIndex('order_requests_pending_key').on(t.orderId, t.kind).where(sql`${t.status} = 'pending'`),
-    check('order_requests_kind_check', sql`${t.kind} in ('price', 'change')`),
+    check('order_requests_kind_check', sql`${t.kind} in ('price', 'change', 'credit')`),
     check('order_requests_status_check', sql`${t.status} in ('pending', 'approved', 'rejected', 'withdrawn')`),
   ],
 );
@@ -274,6 +293,10 @@ export const sheetBatches = pgTable(
       .references(() => orderLines.id),
     cutterId: uuid('cutter_id').references(() => users.id),
     status: text('status').notNull().default('available'),
+    /** Формат рулона, из которого резали партию. */
+    formatId: uuid('format_id').references(() => productFormats.id),
+    /** Позиция заказа, в которую партия продаётся целиком (Л-8). */
+    reservedLineId: uuid('reserved_line_id').references(() => orderLines.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: uuid('created_by').references(() => users.id),
   },
@@ -282,7 +305,7 @@ export const sheetBatches = pgTable(
     uniqueIndex('sheet_batches_line_key').on(t.lineId),
     index('sheet_batches_product_idx').on(t.productId, t.status),
     check('sheet_batches_sheets_check', sql`${t.sheets} > 0`),
-    check('sheet_batches_status_check', sql`${t.status} in ('available')`),
+    check('sheet_batches_status_check', sql`${t.status} in ('available', 'reserved', 'sold') and (${t.status} = 'available') = (${t.reservedLineId} is null)`),
   ],
 );
 
@@ -299,7 +322,7 @@ export const sheetBatchMoves = pgTable(
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     byId: uuid('by_id').references(() => users.id),
   },
-  (t) => [index('sheet_batch_moves_batch_idx').on(t.batchId, t.id), check('sheet_batch_moves_type_check', sql`${t.type} in ('receipt')`)],
+  (t) => [index('sheet_batch_moves_batch_idx').on(t.batchId, t.id), check('sheet_batch_moves_type_check', sql`${t.type} in ('receipt', 'reserve', 'release', 'issue')`)],
 );
 
 /** Параметры программы (Л-6: порог по количеству листов). Изменения — в журнале. */

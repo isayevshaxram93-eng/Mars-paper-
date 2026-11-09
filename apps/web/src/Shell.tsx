@@ -10,6 +10,7 @@ export const NAV: Array<{ screen: Screen; icon: IconName }> = [
   { screen: 'orders', icon: 'orders' },
   { screen: 'catalog', icon: 'roll' },
   { screen: 'warehouse', icon: 'truck' },
+  { screen: 'payments', icon: 'wallet' },
   { screen: 'staff', icon: 'badge' },
   { screen: 'journal', icon: 'file' },
 ];
@@ -23,7 +24,7 @@ export const PHONE_NAV_LIMIT = 4;
 
 function parseHash(): Screen {
   const s = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-  return s === 'clients' || s === 'orders' || s === 'catalog' || s === 'warehouse' || s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
+  return s === 'clients' || s === 'orders' || s === 'catalog' || s === 'warehouse' || s === 'payments' || s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
 }
 
 /** Текущий раздел из адреса (#/staff). Недоступный раздел открывает «Мои дела». */

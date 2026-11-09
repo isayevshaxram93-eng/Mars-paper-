@@ -11,7 +11,7 @@ import { auditLog, clients, users } from '../db/schema';
 export interface AuditRecord {
   actorId: string | null;
   action: AuditAction;
-  objectType?: 'user' | 'client' | 'product' | 'receipt' | 'unit' | 'reservation' | 'order' | 'sheet_batch' | 'settings';
+  objectType?: 'user' | 'client' | 'product' | 'receipt' | 'unit' | 'reservation' | 'order' | 'sheet_batch' | 'settings' | 'payment' | 'refund';
   objectId?: string;
   oldValues?: Record<string, unknown>;
   newValues?: Record<string, unknown>;

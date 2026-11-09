@@ -97,6 +97,11 @@ function IssueItem({ o }: { o: IssueOrder }) {
           {o.status === 'partially_issued' ? ` · ${t('orders.status.partially_issued')}` : ''}
         </span>
       </div>
+      <span className={o.issueAllowed ? 'badge ok' : 'badge bad'}>
+        <i aria-hidden="true" />
+        {o.issueAllowed ? t('fin.issueYes') : t('fin.issueNotPaid')}
+      </span>
+      {o.wholeOnly && <p className="item-full cl">{t('fin.wholeOnly')}</p>}
       <ul className="item-full issue-lines">
         {o.lines.map((l) => (
           <li key={l.id}>
@@ -113,7 +118,7 @@ function IssueItem({ o }: { o: IssueOrder }) {
                 </b>
                 <span className="cl">
                   {' '}
-                  {l.kind === 'sheets'
+                  {l.kind === 'sheets' || l.sheet
                     ? `${l.sheet} ${t('catalog.cm')} · ${t('orders.sheetsN', { count: l.sheets ?? 0, n: fmtSum(l.sheets ?? 0) })} · ${fmtKg(l.weightKg ?? 0)} ${t('stock.kg')}`
                     : `${l.units.map((u) => `${u.number} (${fmtKg(u.weightKg)})`).join(', ')} = ${fmtKg(l.weightKg ?? 0)} ${t('stock.kg')}`}
                   {l.state === 'issued' ? ` · ${t('orders.issue.done')}` : ''}
@@ -131,7 +136,7 @@ function IssueItem({ o }: { o: IssueOrder }) {
       </ul>
       <ErrorNote error={issue.error} />
       <div className="item-full row-btns">
-        <button type="button" className="btn sm" disabled={!pick.length || issue.isPending} onClick={() => issue.mutate()}>
+        <button type="button" className="btn sm" disabled={!pick.length || issue.isPending || (o.wholeOnly && pick.length !== open.length)} onClick={() => issue.mutate()}>
           <Icon name="truck" />
           {pick.length === open.length ? t('orders.issue.issueAll') : t('orders.issue.issuePart', { count: pick.length })}
         </button>

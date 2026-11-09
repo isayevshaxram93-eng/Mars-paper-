@@ -61,6 +61,7 @@ export const ERROR_CODES = [
   'NOT_ENOUGH',
   'CONFLICT',
   'BAD_REQUEST',
+  'NOT_PAID',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -149,5 +150,14 @@ export const AUDIT_ACTIONS = [
   'order.count_agreed',
   'stock.sheet_batch_received',
   'settings.changed',
+  'finance.payment_received',
+  'finance.payment_cancelled',
+  'finance.refund_requested',
+  'finance.refund_decided',
+  'finance.refund_paid',
+  'finance.credit_set',
+  'order.credit_requested',
+  'order.credit_decided',
+  'order.batches_reserved',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

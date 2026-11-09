@@ -38,6 +38,7 @@ import { AppError, Errors } from '../common/errors';
 import type { Database } from '../db/client';
 import { DB, PG_POOL } from '../db/db.tokens';
 import type { Tx } from '../db/db.types';
+import { FinanceService } from '../finance/finance.service';
 import { StockService, notEnough } from '../stock/stock.service';
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -55,6 +56,8 @@ export interface LineInput {
   sheetWidthCm: string | null;
   sheetLengthCm: string | null;
   sheets: number | null;
+  /** Готовые партии склада, целиком (Л-8): часть заказа на листы или весь заказ. */
+  batchIds: string[] | null;
   /** Скидка, сум за единицу (№93). */
   discount: number;
 }
@@ -82,6 +85,10 @@ interface Prepared extends LineInput {
   theoreticalKg: string | null;
   densityGsm: number | null;
   label: string;
+  /** Листы из готовых партий (Л-8) и теоретический вес части на резку (резерв, решение 3). */
+  batches: Array<{ id: string; sheets: number }>;
+  batchSheets: number;
+  cutTheoreticalKg: string | null;
 }
 
 const orderConflict = (message = 'Заказ уже изменил другой сотрудник. Обновите экран.') => new AppError(HttpStatus.CONFLICT, 'CONFLICT', message);
@@ -115,6 +122,10 @@ interface FactLine {
   price: number;
   sum: number;
   weighed_by: string | null;
+  batch_sheets: number;
+  made_before: number;
+  made_before_kg: string;
+  reservation_id: string | null;
 }
 
 interface Settled {
@@ -122,6 +133,12 @@ interface Settled {
   sum: number;
   billedSheets: number;
 }
+
+/** Позиция требует цеха: листы с частью на резку или целый рулон с резкой (решение 5). */
+const needsCut = (l: { kind: LineKind; sheets: number | null; batchSheets: number; sheetWidthCm: string | null }) =>
+  (l.kind === 'sheets' && l.sheets! > l.batchSheets) || (l.kind === 'rolls' && Boolean(l.sheetWidthCm));
+const needsCutRow = (l: { kind: LineKind; sheets: number | null; batch_sheets: number; sheet_width_cm: string | null }) =>
+  needsCut({ kind: l.kind, sheets: l.sheets, batchSheets: l.batch_sheets, sheetWidthCm: l.sheet_width_cm });
 
 const ACTIVE: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issued'];
 
@@ -137,6 +154,7 @@ export class OrdersService {
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly audit: AuditService,
     private readonly stock: StockService,
+    private readonly finance: FinanceService,
   ) {}
 
   private all(ctx: AuthContext) {
@@ -228,7 +246,37 @@ export class OrdersService {
       } else if (!(l.unitIds?.length || (l.count && l.count > 0))) {
         throw Errors.badRequest('Выберите рулоны или укажите количество');
       }
-      out.push({ ...l, category, terms, theoreticalKg, densityGsm: p.density_gsm ?? null, label: label(p, 'ru') });
+      // Целый рулон с резкой для одного клиента (решения 5, 6): размер листа должен помещаться в рулон.
+      if (l.kind === 'rolls' && (l.sheetWidthCm || l.sheetLengthCm)) {
+        if (category !== 'roll_paper' || !l.sheetWidthCm || !l.sheetLengthCm) throw Errors.badRequest('Резать можно только рулонную бумагу');
+        if (Math.min(Number(l.sheetWidthCm), Number(l.sheetLengthCm)) > Number(p.width_cm)) {
+          throw new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', 'Лист шире рулона', { fields: { widthCm: String(Number(p.width_cm)) } });
+        }
+      }
+      if (l.kind === 'packs' && (l.sheetWidthCm || l.sheetLengthCm)) throw Errors.badRequest('Пачки не режутся');
+      // Готовые партии (Л-8): только целиком, того же товара (плотности) и размера листа; не больше заказа.
+      let batches: Array<{ id: string; sheets: number }> = [];
+      if (l.batchIds?.length) {
+        if (l.kind !== 'sheets') throw Errors.badRequest('Готовые листы добавляются к позиции «листы»');
+        if (new Set(l.batchIds).size !== l.batchIds.length || l.batchIds.some((x) => !UUID.test(x))) throw Errors.badRequest('Неверная партия');
+        const { rows: bs } = await this.pool.query(
+          `select id, sheets, product_id, sheet_width_cm, sheet_length_cm, status, reserved_line_id from sheet_batches where id = any($1::uuid[])`,
+          [l.batchIds],
+        );
+        if (bs.length !== l.batchIds.length) throw Errors.badRequest('Партия не найдена');
+        const w = Number(l.sheetWidthCm);
+        const len = Number(l.sheetLengthCm);
+        for (const b of bs) {
+          const same = (Number(b.sheet_width_cm) === w && Number(b.sheet_length_cm) === len) || (Number(b.sheet_width_cm) === len && Number(b.sheet_length_cm) === w);
+          if (b.product_id !== l.productId || !same) throw Errors.badRequest('Партия другого товара или размера');
+          if (b.status !== 'available' && !(b.status === 'reserved' && l.id && b.reserved_line_id === l.id)) throw orderConflict('Партия уже продана или в другом заказе');
+        }
+        batches = bs.map((b) => ({ id: b.id, sheets: Number(b.sheets) }));
+      }
+      const batchSheets = batches.reduce((x, b) => x + b.sheets, 0);
+      if (l.kind === 'sheets' && batchSheets > l.sheets!) throw Errors.badRequest('Готовых листов больше, чем в заказе: партии продаются целиком — увеличьте количество');
+      const cutTheoreticalKg = l.kind === 'sheets' && l.sheets! > batchSheets ? sheetsWeightKg(l.sheetWidthCm!, l.sheetLengthCm!, p.density_gsm, l.sheets! - batchSheets) : null;
+      out.push({ ...l, category, terms, theoreticalKg, densityGsm: p.density_gsm ?? null, label: label(p, 'ru'), batches, batchSheets, cutTheoreticalKg });
     }
     return out;
   }
@@ -249,17 +297,20 @@ export class OrdersService {
     let keptApproval = false;
     const summary: Array<Record<string, unknown>> = [];
     for (const [i, l] of lines.entries()) {
-      let reservationId: string;
+      let reservationId: string | null = null;
       let qty: string;
       let sum: number;
       let unitCount: number | null = null;
       if (l.kind === 'sheets') {
-        reservationId = await this.stock.reserveWeightIn(
-          tx,
-          ctx,
-          { productId: l.productId, formatId: l.formatId, weightTenths: reserveTenths(l.theoreticalKg!), expiresAt, orderRef: order.number, orderId: order.id, note: null, idempotencyKey: null },
-          ip,
-        );
+        // Резерв бумаги — только на часть, которую режут (решение 3: теоретический вес, без 0,75 %).
+        if (l.cutTheoreticalKg) {
+          reservationId = await this.stock.reserveWeightIn(
+            tx,
+            ctx,
+            { productId: l.productId, formatId: l.formatId, weightTenths: reserveTenths(l.cutTheoreticalKg), expiresAt, orderRef: order.number, orderId: order.id, note: null, idempotencyKey: null },
+            ip,
+          );
+        }
         qty = tenthsToKg(reserveTenths(l.theoreticalKg!));
         // Л-1: сумма по весу к оплате (теоретический × 1,0075), округление один раз.
         sum = sumSheets(sheetsWeightRaw(l.sheetWidthCm!, l.sheetLengthCm!, l.densityGsm!, l.sheets!), l.terms.basePrice - l.discount);
@@ -283,18 +334,40 @@ export class OrdersService {
       needsApproval ||= check.needsApproval && !this.approvesPrices(ctx) && !kept;
       const { rows } = await tx.execute<{ id: string }>(sql`
         insert into order_lines (order_id, position, kind, product_id, format_id, pick, unit_count, sheet_width_cm, sheet_length_cm, sheets,
-                                 theoretical_kg, billed_kg, billed_sheets, fact_state, base_price, max_discount, min_price, discount, price, floor, needs_approval, sum, reservation_id)
+                                 theoretical_kg, billed_kg, billed_sheets, fact_state, batch_sheets, cut_theoretical_kg,
+                                 base_price, max_discount, min_price, discount, price, floor, needs_approval, sum, reservation_id)
         values (${order.id}, ${startPosition + i}, ${l.kind}, ${l.productId}, ${l.formatId},
                 ${l.kind === 'sheets' ? null : l.unitIds?.length ? 'manual' : 'auto'}, ${unitCount},
                 ${l.sheetWidthCm}, ${l.sheetLengthCm}, ${l.sheets}, ${l.theoreticalKg},
                 ${l.kind === 'sheets' ? billedWeightKg(sheetsWeightRaw(l.sheetWidthCm!, l.sheetLengthCm!, l.densityGsm!, l.sheets!)) : null},
-                ${l.kind === 'sheets' ? l.sheets : null}, ${l.kind === 'sheets' ? 'none' : null},
+                ${l.kind === 'sheets' ? l.sheets : null},
+                ${l.kind === 'sheets' ? (l.cutTheoreticalKg ? 'none' : 'ok') : l.kind === 'rolls' && l.sheetWidthCm ? 'none' : null},
+                ${l.batchSheets}, ${l.cutTheoreticalKg},
                 ${l.terms.basePrice}, ${l.terms.maxDiscount}, ${l.terms.minPrice}, ${l.discount}, ${l.terms.basePrice - l.discount},
                 ${check.floor}, ${check.needsApproval}, ${sum}, ${reservationId}) returning id`);
       total += sum;
-      summary.push({ line: rows[0]!.id, kind: l.kind, item: l.label, qty, price: l.terms.basePrice - l.discount, sum });
+      if (l.batches.length) await this.reserveBatches(tx, ctx, rows[0]!.id, l.batches.map((b) => b.id));
+      summary.push({ line: rows[0]!.id, kind: l.kind, item: l.label, qty, price: l.terms.basePrice - l.discount, sum, batches: l.batchSheets || undefined, cut: l.kind === 'rolls' && l.sheetWidthCm ? `${l.sheetWidthCm}×${l.sheetLengthCm}` : undefined });
     }
     return { total, needsApproval, keptApproval, summary };
+  }
+
+  /** Партии в заказ — целиком (Л-8). Под замком строк партий: одну партию нельзя продать дважды. */
+  private async reserveBatches(tx: Tx, ctx: AuthContext, lineId: string, ids: string[]) {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      update sheet_batches set status = 'reserved', reserved_line_id = ${lineId}
+       where id in (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)}) and status = 'available' returning id`);
+    if (rows.length !== ids.length) throw orderConflict('Партия уже продана или в другом заказе. Обновите экран.');
+    for (const b of rows) {
+      await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) select id, 'reserve', sheets, ${ctx.user.id} from sheet_batches where id = ${b.id}`);
+    }
+  }
+
+  /** Партии позиции снова свободны (отмена или изменение заказа). */
+  private async releaseBatches(tx: Tx, ctx: AuthContext, lineId: string) {
+    const { rows } = await tx.execute<{ id: string; sheets: number }>(sql`
+      update sheet_batches set status = 'available', reserved_line_id = null where reserved_line_id = ${lineId} and status = 'reserved' returning id, sheets`);
+    for (const b of rows) await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${b.id}, 'release', ${b.sheets}, ${ctx.user.id})`);
   }
 
   // ---------- Оформление ----------
@@ -329,13 +402,15 @@ export class OrdersService {
         const order = { id: rows[0]!.id, number };
         const placed = await this.placeLines(tx, ctx, order, lines, expiresAt, 1, new Set(), ip);
         const approval: ApprovalState = placed.needsApproval ? 'pending' : 'none';
-        const status: OrderStatus = !placed.needsApproval && !lines.some((l) => l.kind === 'sheets') ? 'ready' : 'placed';
+        const status: OrderStatus = !placed.needsApproval && !lines.some(needsCut) ? 'ready' : 'placed';
         await tx.execute(sql`update orders set total = ${placed.total}, approval = ${approval}, status = ${status} where id = ${order.id}`);
         if (placed.needsApproval) {
           await tx.execute(sql`insert into order_requests (order_id, kind, requested_by) values (${order.id}, 'price', ${ctx.user.id})`);
         }
         await this.event(tx, ctx, order.id, 'created', { total: placed.total, lines: placed.summary, reserveUntil: expiresAt.toISOString(), approval });
         await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.created', objectType: 'order', objectId: order.id, newValues: { number, total: placed.total, approval }, ip });
+        // Аванс клиента сразу зачитывается в новый заказ, если старших долгов нет (Ф8-5, Ф8-9).
+        await this.finance.settle(tx, ctx.user.id, input.clientId, `Заказ ${number}`);
         return order.id;
       });
     } catch (err) {
@@ -389,6 +464,9 @@ export class OrdersService {
       actual_kg: string | null;
       fact_state: string | null;
       theoretical_kg: string | null;
+      sheets: number | null;
+      batch_sheets: number;
+      sheet_width_cm: string | null;
       price: number;
       sum: number;
     }>(sql`select * from order_lines where order_id = ${orderId} and state in ('open', 'issued') order by position`);
@@ -418,20 +496,22 @@ export class OrdersService {
       // Одобренные главным менеджером цены остаются одобренными, если позиция и скидка не менялись.
       const approved = new Set(o.approval === 'approved' ? old.filter((l) => l.needs_approval).map((l) => `${l.id}:${Number(l.discount)}`) : []);
       for (const l of old) {
-        await this.stock.releaseIn(tx, ctx, l.reservation_id, `Изменение заказа ${o.number}`);
+        if (l.reservation_id) await this.stock.releaseIn(tx, ctx, l.reservation_id, `Изменение заказа ${o.number}`);
+        await this.releaseBatches(tx, ctx, l.id);
         await tx.execute(sql`update order_lines set state = 'replaced' where id = ${l.id}`);
       }
       const { rows: pos } = await tx.execute<{ p: number }>(sql`select coalesce(max(position), 0) as p from order_lines where order_id = ${id}`);
       const expiresAt = new Date(Date.now() + input.reserveDays * DAY);
       const placed = await this.placeLines(tx, ctx, o, prepared, expiresAt, Number(pos[0]!.p) + 1, approved, ip);
       const approval: ApprovalState = placed.needsApproval ? 'pending' : placed.keptApproval ? 'approved' : 'none';
-      const status: OrderStatus = !placed.needsApproval && !prepared.some((l) => l.kind === 'sheets') ? 'ready' : 'placed';
+      const status: OrderStatus = !placed.needsApproval && !prepared.some(needsCut) ? 'ready' : 'placed';
       await tx.execute(sql`update order_requests set status = 'withdrawn', decided_at = now() where order_id = ${id} and kind = 'price' and status = 'pending'`);
       if (placed.needsApproval) await tx.execute(sql`insert into order_requests (order_id, kind, requested_by) values (${id}, 'price', ${ctx.user.id})`);
       await tx.execute(sql`
         update orders set total = ${placed.total}, approval = ${approval}, approval_note = null, status = ${status}, urgent = ${input.urgent},
                note = ${input.note}, reserve_days = ${input.reserveDays}, version = version + 1, updated_at = now() where id = ${id}`);
       await this.event(tx, ctx, id, 'updated', { totalBefore: Number(o.total), total: placed.total, lines: placed.summary, reserveUntil: expiresAt.toISOString(), approval });
+      await this.finance.settleOrder(tx, ctx.user.id, id, `Изменение заказа ${o.number}`);
       await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.updated', objectType: 'order', objectId: id, oldValues: { total: Number(o.total) }, newValues: { total: placed.total }, ip });
     });
   }
@@ -456,6 +536,8 @@ export class OrdersService {
     await this.stock.lockGroups(tx, lines.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
     for (const l of lines) {
       await tx.execute(sql`update order_lines set state = 'cancelled' where id = ${l.id}`);
+      await this.releaseBatches(tx, ctx, l.id);
+      if (!l.reservation_id) continue;
       if (l.kind === 'sheets') {
         await tx.execute(sql`update reservations set close_reason = ${`Отмена заказа ${o.number}`} where id = ${l.reservation_id}`);
         await this.stock.recomputeLineHolds(tx, ctx, [l.id]);
@@ -468,6 +550,8 @@ export class OrdersService {
       update orders set status = 'cancelled', cancel_reason = ${reason}, cancelled_at = now(), cancelled_by = ${ctx.user.id},
              version = version + 1, updated_at = now() where id = ${o.id}`);
     await this.event(tx, ctx, o.id, 'cancelled', { reason });
+    // Оплаченный отменённый заказ: деньги возвращаются на счёт клиента и идут в другие долги (Ф8-10).
+    await this.finance.settleOrder(tx, ctx.user.id, o.id, `Отмена заказа ${o.number}`);
     await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.cancelled', objectType: 'order', objectId: o.id, reason, ip });
   }
 
@@ -481,7 +565,7 @@ export class OrdersService {
         update order_requests set status = ${approve ? 'approved' : 'rejected'}, decided_at = now(), decided_by = ${ctx.user.id}, decision_note = ${note}
          where order_id = ${id} and kind = 'price' and status = 'pending' returning id`);
       if (!rows[0]) throw orderConflict('Запрос уже рассмотрен');
-      const hasSheets = (await this.linesOf(tx, id)).some((l) => l.kind === 'sheets');
+      const hasSheets = (await this.linesOf(tx, id)).some(needsCutRow);
       const status: OrderStatus = approve && !hasSheets && o.status === 'placed' ? 'ready' : o.status;
       await tx.execute(sql`
         update orders set approval = ${approve ? 'approved' : 'rejected'}, approval_note = ${note}, status = ${status},
@@ -535,7 +619,7 @@ export class OrdersService {
       if (o.status !== 'placed') throw orderConflict('Заказ уже передан в цех или выдан');
       if (o.approval === 'pending' || o.approval === 'rejected') throw Errors.badRequest('Сначала нужно одобрение цены главным менеджером');
       const lines = await this.linesOf(tx, id);
-      if (!lines.some((l) => l.kind === 'sheets')) throw Errors.badRequest('В заказе нет листов на резку');
+      if (!lines.some(needsCutRow)) throw Errors.badRequest('В заказе нет листов на резку');
       // Срок резерва после передачи в цех не действует (З6-6) — для всех резервов заказа.
       await tx.execute(sql`update reservations set expires_at = null where order_id = ${id} and status = 'active'`);
       await tx.execute(sql`update orders set status = 'in_workshop', workshop_at = now(), version = version + 1, updated_at = now() where id = ${id}`);
@@ -595,10 +679,11 @@ export class OrdersService {
     if (!UUID.test(lineId)) throw Errors.notFound();
     const { rows } = await tx.execute<FactLine & Record<string, unknown>>(sql`
       select l.id, l.kind, l.state, l.product_id, l.format_id, l.sheets, l.sheet_width_cm, l.sheet_length_cm, p.density_gsm,
-             l.actual_kg, l.actual_sheets, l.billed_sheets, l.fact_state, l.price, l.sum, l.weighed_by
+             l.actual_kg, l.actual_sheets, l.billed_sheets, l.fact_state, l.price, l.sum, l.weighed_by,
+             l.batch_sheets, l.made_before, l.made_before_kg, l.reservation_id
         from order_lines l join products p on p.id = l.product_id where l.id = ${lineId} and l.order_id = ${id}`);
     const l = rows[0];
-    if (!l || l.kind !== 'sheets' || l.state !== 'open') throw Errors.notFound();
+    if (!l || (l.kind !== 'sheets' && !(l.kind === 'rolls' && l.sheet_width_cm)) || l.state !== 'open') throw Errors.notFound();
     return l;
   }
 
@@ -610,6 +695,7 @@ export class OrdersService {
         from order_lines where order_id = ${id} and state in ('open', 'issued')`);
     const next: OrderStatus = status === 'in_workshop' && t[0]!.waiting === 0 ? 'ready' : status;
     await tx.execute(sql`update orders set total = ${Number(t[0]!.total)}, status = ${next}, version = version + 1, updated_at = now() where id = ${id}`);
+    await this.finance.settleOrder(tx, null, id, 'Пересчёт суммы заказа');
     return { total: Number(t[0]!.total), status: next };
   }
 
@@ -618,8 +704,9 @@ export class OrdersService {
    * в пределах порога — к оплате фактическое количество, вес и сумма пересчитываются сами;
    * сверх порога — согласование менеджера с клиентом.
    */
-  private async settleCount(tx: Tx, l: FactLine, actualSheets: number): Promise<Settled> {
+  private async settleCount(tx: Tx, l: FactLine, madeSheets: number): Promise<Settled> {
     const tolerance = await this.sheetCountTolerance(tx);
+    const actualSheets = l.batch_sheets + madeSheets;
     if (!sheetCountWithin(actualSheets, l.sheets, tolerance)) {
       await tx.execute(sql`update order_lines set fact_state = 'count_agree' where id = ${l.id}`);
       return { state: 'count_agree', sum: Number(l.sum), billedSheets: l.billed_sheets };
@@ -644,26 +731,31 @@ export class OrdersService {
   async reportFact(ctx: AuthContext, id: string, lineId: string, input: { actualTenths: number; actualSheets: number }, ip: string | null): Promise<FactResult> {
     if (!UUID.test(id)) throw Errors.notFound();
     return this.db.transaction(async (tx) => {
-      const { rows: or } = await tx.execute<{ id: string; status: OrderStatus; total: number }>(sql`
-        select id, status, total from orders where id = ${id} for no key update`);
+      const { rows: or } = await tx.execute<{ id: string; status: OrderStatus; total: number; number: string }>(sql`
+        select id, status, total, number from orders where id = ${id} for no key update`);
       const o = or[0];
       if (!o) throw Errors.notFound();
       if (o.status !== 'in_workshop' && o.status !== 'ready') throw orderConflict('Заказ не в цеху');
       const l = await this.factLine(tx, id, lineId);
+      if (l.fact_state !== 'none' && l.fact_state !== 'weight_recheck') throw orderConflict('Факт по этой позиции уже введён');
+      // Целый рулон с резкой (решения 5, 6): факт только для сверки, оплата — 100 % веса рулона.
+      if (l.kind === 'rolls') return this.rollCutFact(tx, ctx, o, l, input, ip);
       // Факт вводит резчик, который резал эту позицию.
       const { rows: mine } = await tx.execute<{ n: number }>(sql`
         select count(*)::int as n from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id where cl.line_id = ${lineId} and c.cutter_id = ${ctx.user.id}`);
       if (mine[0]!.n === 0) throw Errors.badRequest('Вы не брали рулон для этой позиции');
-      if (l.fact_state !== 'none' && l.fact_state !== 'weight_recheck') throw orderConflict('Факт по этой позиции уже введён');
       await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
-      const raw = sheetsWeightRaw(String(Number(l.sheet_width_cm)), String(Number(l.sheet_length_cm)), l.density_gsm, input.actualSheets);
-      const dev = weightDeviation(input.actualTenths, raw);
+      // Дорезка (решение 9): к изготовленному раньше добавляется новое; проверяется всё изготовленное резкой.
+      const made = l.made_before + input.actualSheets;
+      const madeTenths = kgToTenths(l.made_before_kg) + input.actualTenths;
+      const raw = sheetsWeightRaw(String(Number(l.sheet_width_cm)), String(Number(l.sheet_length_cm)), l.density_gsm, made);
+      const dev = weightDeviation(madeTenths, raw);
       const recheck = l.fact_state === 'weight_recheck';
       await tx.execute(sql`
-        update order_lines set actual_kg = ${tenthsToKg(input.actualTenths)}, actual_sheets = ${input.actualSheets},
+        update order_lines set actual_kg = ${tenthsToKg(madeTenths)}, actual_sheets = ${made},
                weighed_at = now(), weighed_by = ${ctx.user.id} where id = ${lineId}`);
       let res: Settled;
-      if (dev.within) res = await this.settleCount(tx, l, input.actualSheets);
+      if (dev.within) res = await this.settleCount(tx, l, made);
       else {
         const state = recheck ? 'weight_confirm' : 'weight_recheck';
         await tx.execute(sql`update order_lines set fact_state = ${state} where id = ${lineId}`);
@@ -677,6 +769,8 @@ export class OrdersService {
         before: l.actual_kg === null ? null : { kg: kg(l.actual_kg), sheets: l.actual_sheets },
         kg: tenthsToKg(input.actualTenths),
         sheets: input.actualSheets,
+        madeBefore: l.made_before || undefined,
+        batchSheets: l.batch_sheets || undefined,
         ordered: l.sheets,
         billedKg: billedWeightKg(raw),
         diffKg: dev.diffKg,
@@ -728,15 +822,20 @@ export class OrdersService {
    * actual — клиент принимает факт (пересчёт); ordered — клиент берёт заказанное, лишние листы
    * сами приходят на склад готовых листов отдельной партией (Л-7).
    */
-  async agreeCount(ctx: AuthContext, id: string, lineId: string, accept: 'actual' | 'ordered', note: string, ip: string | null): Promise<void> {
+  async agreeCount(ctx: AuthContext, id: string, lineId: string, accept: 'actual' | 'ordered' | 'recut', note: string, ip: string | null): Promise<void> {
     await this.db.transaction(async (tx) => {
       const o = await this.lockOrder(tx, ctx, id);
       this.requireFactRights(ctx);
       const l = await this.factLine(tx, id, lineId);
       if (l.fact_state !== 'count_agree') throw orderConflict('Согласование не требуется');
-      const actual = l.actual_sheets!;
+      const actual = l.batch_sheets + l.actual_sheets!;
       if (accept === 'ordered' && actual <= l.sheets) throw Errors.badRequest('Изготовлено не больше заказанного: клиент может принять только факт');
+      if (accept === 'recut' && actual >= l.sheets) throw Errors.badRequest('Дорезать можно только недостачу');
       await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
+      if (accept === 'recut') {
+        await this.recut(tx, ctx, o, l, note, ip);
+        return;
+      }
       const res = await this.bill(tx, l, accept === 'actual' ? actual : l.sheets);
       const batch = accept === 'ordered' ? await this.surplusBatch(tx, ctx, o.id, l, actual - l.sheets) : null;
       const t = await this.refreshTotal(tx, id, o.status);
@@ -764,6 +863,36 @@ export class OrdersService {
     });
   }
 
+/**
+   * Дорезка недостачи в том же заказе (решение 9): изготовленное запоминается, резерв бумаги снова держит
+   * недостающую часть, позиция возвращается резчику. Сумма — по итогу после дорезки.
+   */
+  private async recut(tx: Tx, ctx: AuthContext, o: { id: string; status: OrderStatus }, l: FactLine, note: string, ip: string | null) {
+    await tx.execute(sql`
+      update order_lines set made_before = ${l.actual_sheets}, made_before_kg = ${l.actual_kg}, actual_kg = null, actual_sheets = null,
+             fact_state = 'none', weighed_at = null where id = ${l.id}`);
+    if (l.reservation_id) {
+      await tx.execute(sql`update reservations set status = 'active', closed_at = null, closed_by = null where id = ${l.reservation_id} and status = 'done'`);
+      await this.stock.recomputeLineHolds(tx, ctx, [l.id]);
+    }
+    await this.refreshTotal(tx, o.id, o.status);
+    const missing = l.sheets - l.batch_sheets - l.actual_sheets!;
+    await this.event(tx, ctx, o.id, 'count_agreed', { line: l.id, ordered: l.sheets, made: l.batch_sheets + l.actual_sheets!, accept: 'recut', missing, note });
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.count_agreed', objectType: 'order', objectId: o.id, newValues: { line: l.id, accept: 'recut', missing }, reason: note, ip });
+  }
+
+  /** Факт резки целого рулона клиента (решения 5, 6): сумма не меняется — клиент платит за весь рулон. */
+  private async rollCutFact(tx: Tx, ctx: AuthContext, o: { id: string; status: OrderStatus; total: number }, l: FactLine, input: { actualTenths: number; actualSheets: number }, ip: string | null): Promise<FactResult> {
+    await tx.execute(sql`
+      update order_lines set actual_kg = ${tenthsToKg(input.actualTenths)}, actual_sheets = ${input.actualSheets}, fact_state = 'ok',
+             weighed_at = now(), weighed_by = ${ctx.user.id} where id = ${l.id}`);
+    const t = await this.refreshTotal(tx, o.id, o.status);
+    const data = { line: l.id, roll: true, kg: tenthsToKg(input.actualTenths), sheets: input.actualSheets, state: 'ok', totalBefore: Number(o.total), total: t.total };
+    await this.event(tx, ctx, o.id, 'fact', data);
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.fact_reported', objectType: 'order', objectId: o.id, newValues: data, ip });
+    return { state: 'ok', diffKg: '0.000', billedKg: tenthsToKg(input.actualTenths) };
+  }
+
   /** Приход лишних листов партией (Л-7): без подтверждения кладовщика; одна партия на позицию. */
   private async surplusBatch(tx: Tx, ctx: AuthContext, orderId: string, l: FactLine, sheets: number): Promise<string> {
     const { rows: n } = await tx.execute<{ v: number }>(sql`
@@ -772,8 +901,8 @@ export class OrdersService {
       returning next_value - 1 as v`);
     const number = `G-${String(n[0]!.v).padStart(6, '0')}`;
     const { rows } = await tx.execute<{ id: string }>(sql`
-      insert into sheet_batches (number, product_id, sheet_width_cm, sheet_length_cm, density_gsm, sheets, order_id, line_id, cutter_id, created_by)
-      values (${number}, ${l.product_id}, ${l.sheet_width_cm}, ${l.sheet_length_cm}, ${l.density_gsm}, ${sheets}, ${orderId}, ${l.id}, ${l.weighed_by}, ${ctx.user.id})
+      insert into sheet_batches (number, product_id, format_id, sheet_width_cm, sheet_length_cm, density_gsm, sheets, order_id, line_id, cutter_id, created_by)
+      values (${number}, ${l.product_id}, ${l.format_id}, ${l.sheet_width_cm}, ${l.sheet_length_cm}, ${l.density_gsm}, ${sheets}, ${orderId}, ${l.id}, ${l.weighed_by}, ${ctx.user.id})
       returning id`);
     await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${rows[0]!.id}, 'receipt', ${sheets}, ${ctx.user.id})`);
     await this.audit.write(tx, {
@@ -792,16 +921,26 @@ export class OrdersService {
   }
 
   /** Партии готовых листов на складе (Л-7). */
-  async sheetBatches(ctx: AuthContext): Promise<SheetBatchView[]> {
+  async sheetBatches(ctx: AuthContext, f: { productId?: string; widthCm?: string; lengthCm?: string } = {}): Promise<SheetBatchView[]> {
+    const args: unknown[] = [];
+    let where = '';
+    if (f.productId && UUID.test(f.productId) && f.widthCm && f.lengthCm) {
+      args.push(f.productId, f.widthCm, f.lengthCm);
+      where = ` and b.product_id = $1 and ((b.sheet_width_cm = $2::numeric and b.sheet_length_cm = $3::numeric) or (b.sheet_width_cm = $3::numeric and b.sheet_length_cm = $2::numeric))`;
+    }
     const { rows } = await this.pool.query(
-      `select b.id, b.number, b.sheets, b.sheet_width_cm, b.sheet_length_cm, b.density_gsm, b.created_at, o.number as order_number,
+      `select b.id, b.product_id, b.number, b.sheets, b.sheet_width_cm, b.sheet_length_cm, b.density_gsm, b.created_at, o.number as order_number,
               m.name as m_name, t.name as t_name, u.full_name as cutter
          from sheet_batches b join products p on p.id = b.product_id join manufacturers m on m.id = p.manufacturer_id
          join material_types t on t.id = p.type_id join orders o on o.id = b.order_id left join users u on u.id = b.cutter_id
-        where b.status = 'available' order by b.created_at desc limit 500`,
+        where b.status = 'available'${where} order by b.created_at limit 500`,
+      args,
     );
     return rows.map((r) => ({
       id: r.id,
+      productId: r.product_id,
+      widthCm: String(Number(r.sheet_width_cm)),
+      lengthCm: String(Number(r.sheet_length_cm)),
       number: r.number,
       label: label({ m_name: r.m_name, t_name: r.t_name, density_gsm: r.density_gsm }, ctx.user.locale),
       size: `${Number(r.sheet_width_cm)}×${Number(r.sheet_length_cm)} ${UNITS[ctx.user.locale].cm}`,
@@ -822,6 +961,45 @@ export class OrdersService {
       await tx.execute(sql`update reservations set expires_at = ${until} where order_id = ${id} and status = 'active' and expires_at is not null`);
       await this.event(tx, ctx, id, 'extended', { until: until.toISOString() });
       await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.extended', objectType: 'order', objectId: id, newValues: { until: until.toISOString() }, ip });
+    });
+  }
+
+  // ---------- Продажа в долг (Ф8-2…Ф8-4, R-146, R-147, №53) ----------
+
+  /** Менеджер отмечает «В долг»: в пределах лимита и без просрочки — сразу, иначе запрос главному менеджеру. */
+  async requestCredit(ctx: AuthContext, id: string, ip: string | null): Promise<{ credit: 'approved' | 'requested' }> {
+    return this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      if (!['placed', 'in_workshop', 'ready', 'partially_issued'].includes(o.status)) throw orderConflict('Заказ выдан или отменён');
+      const { rows: c } = await tx.execute<{ credit: string }>(sql`select credit from orders where id = ${id}`);
+      if (c[0]!.credit === 'approved' || c[0]!.credit === 'requested') throw orderConflict('Долг по заказу уже разрешён или ждёт решения');
+      const fit = await this.finance.creditFits(tx, id);
+      if (fit.fits) {
+        await tx.execute(sql`update orders set credit = 'approved', credit_days = ${fit.days}, credit_by = null, version = version + 1, updated_at = now() where id = ${id}`);
+      } else {
+        await tx.execute(sql`update orders set credit = 'requested', version = version + 1, updated_at = now() where id = ${id}`);
+        await tx.execute(sql`insert into order_requests (order_id, kind, requested_by) values (${id}, 'credit', ${ctx.user.id})`);
+      }
+      const credit = fit.fits ? 'approved' : 'requested';
+      await this.event(tx, ctx, id, 'credit', { credit, used: fit.used, limit: fit.limit, overdue: fit.overdue, days: fit.fits ? fit.days : null });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.credit_requested', objectType: 'order', objectId: id, newValues: { credit, used: fit.used, limit: fit.limit }, ip });
+      return { credit };
+    });
+  }
+
+  /** Решение главного менеджера: разрешить долг со сроком в днях или отказать (R-146). */
+  async decideCredit(ctx: AuthContext, id: string, approve: boolean, days: number | null, note: string | null, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await this.lockOrder(tx, ctx, id);
+      const { rows } = await tx.execute<{ id: string }>(sql`
+        update order_requests set status = ${approve ? 'approved' : 'rejected'}, decided_at = now(), decided_by = ${ctx.user.id}, decision_note = ${note}
+         where order_id = ${id} and kind = 'credit' and status = 'pending' returning id`);
+      if (!rows[0]) throw orderConflict('Запрос уже рассмотрен');
+      await tx.execute(sql`
+        update orders set credit = ${approve ? 'approved' : 'rejected'}, credit_days = ${approve ? days : null}, credit_by = ${approve ? ctx.user.id : null},
+               version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'credit_decided', { approve, days, note });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.credit_decided', objectType: 'order', objectId: id, newValues: { approve, days }, reason: note ?? undefined, ip });
     });
   }
 
@@ -874,6 +1052,7 @@ export class OrdersService {
       const { rows: t } = await tx.execute<{ total: number }>(sql`select coalesce(sum(sum), 0)::bigint as total from order_lines where order_id = ${id} and state in ('open', 'issued')`);
       await tx.execute(sql`update orders set total = ${Number(t[0]!.total)}, version = version + 1, updated_at = now() where id = ${id}`);
       await this.event(tx, ctx, id, 'unit_swapped', { from: from.number, fromKg: kg(from.current), to: to.number, toKg: kg(to.current), sumBefore: Number(l.sum), sum });
+      await this.finance.settleOrder(tx, ctx.user.id, id, 'Замена рулона');
       await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.unit_swapped', objectType: 'order', objectId: id, oldValues: { unit: from.number }, newValues: { unit: to.number, sum }, ip });
     });
   }
@@ -893,7 +1072,12 @@ export class OrdersService {
       const pick = lines.filter((l) => lineIds.includes(l.id));
       if (pick.length !== new Set(lineIds).size) throw Errors.notFound();
       if (pick.some((l) => l.state !== 'open')) throw orderConflict('Позиция уже выдана');
-      if (pick.some((l) => l.kind === 'sheets' && l.fact_state !== 'ok')) throw Errors.badRequest('Сначала резчик вводит вес и количество листов, отклонения согласуются');
+      if (pick.some((l) => (l.kind === 'sheets' || l.sheet_width_cm) && l.fact_state !== 'ok')) throw Errors.badRequest('Сначала резчик вводит вес и количество листов, отклонения согласуются');
+      // Смешанный заказ (готовые листы + резка) выдаётся только целиком после полной готовности (решение 10).
+      if (lines.some((l) => l.batch_sheets > 0) && (o.status !== 'ready' || lines.some((l) => l.state === 'open' && !lineIds.includes(l.id)))) {
+        throw Errors.badRequest('Заказ с готовыми листами со склада выдаётся только целиком');
+      }
+      await this.finance.checkIssue(tx, id, pick.reduce((x, l) => x + Number(l.sum), 0));
       await this.stock.lockGroups(tx, pick.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
       const issued: Array<Record<string, unknown>> = [];
       for (const l of pick) {
@@ -904,7 +1088,11 @@ export class OrdersService {
           issued.push({ line: l.id, kg: kg(l.actual_kg) });
         }
         await tx.execute(sql`update order_lines set state = 'issued', issued_at = now(), issued_by = ${ctx.user.id} where id = ${l.id}`);
+        const { rows: sold } = await tx.execute<{ id: string; sheets: number }>(sql`
+          update sheet_batches set status = 'sold' where reserved_line_id = ${l.id} and status = 'reserved' returning id, sheets`);
+        for (const b of sold) await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${b.id}, 'issue', ${b.sheets}, ${ctx.user.id})`);
       }
+      await this.finance.afterIssue(tx, id);
       const left = lines.filter((l) => l.state === 'open' && !lineIds.includes(l.id)).length;
       const status: OrderStatus = left === 0 ? 'issued' : 'partially_issued';
       await tx.execute(sql`update orders set status = ${status}, version = version + 1, updated_at = now() where id = ${id}`);
@@ -1063,6 +1251,9 @@ export class OrdersService {
       [id],
     );
     const short = await this.shortageByLine();
+    const { rows: batchRows } = await this.pool.query(`select id, number, sheets, status, reserved_line_id from sheet_batches where reserved_line_id = any($1::uuid[]) order by number`, [visible.map((l) => l.id)]);
+    const money = await this.finance.orderMoney(id);
+    const { rows: creditReq } = await this.pool.query(`select 1 from order_requests where order_id = $1 and kind = 'credit' and status = 'pending'`, [id]);
     const lineViews: OrderLineView[] = visible.map((l) => {
       const us = units.filter((u) => u.res === l.reservation_id).map((u) => ({ id: u.id, number: u.number, weightKg: kg(u.kg)!, state: u.state }));
       const unitsKg = us.reduce((s, u) => s + kgToTenths(u.weightKg), 0);
@@ -1090,6 +1281,9 @@ export class OrdersService {
         billedKg: l.kind === 'sheets' ? String(Number(l.billed_kg).toFixed(3)) : null,
         billedSheets: l.billed_sheets,
         factState: l.fact_state,
+        batchSheets: Number(l.batch_sheets),
+        batches: batchRows.filter((b) => b.reserved_line_id === l.id).map((b) => ({ id: b.id, number: b.number, sheets: Number(b.sheets), status: b.status })),
+        madeBefore: Number(l.made_before),
         factBilledKg: factRaw !== null ? billedWeightKg(factRaw) : null,
         deviationKg: factRaw !== null && l.actual_kg ? weightDeviation(kgToTenths(l.actual_kg), factRaw).diffKg : null,
         weighedAt: l.weighed_at?.toISOString() ?? null,
@@ -1124,7 +1318,7 @@ export class OrdersService {
     const mine = !opts.warehouse && (await this.ownCheck(ctx, o));
     const all = this.all(ctx);
     const issuedAny = lineViews.some((l) => l.state === 'issued');
-    const sheetsOpen = lineViews.some((l) => l.kind === 'sheets' && l.state === 'open');
+    const sheetsOpen = lineViews.some((l) => l.state === 'open' && ((l.kind === 'sheets' && (l.sheets ?? 0) > l.batchSheets) || (l.kind === 'rolls' && l.sheetWidthCm !== null)));
     const anyCut = lineViews.some((l) => l.cuts.length > 0);
     const canWeigh = hasPermission(ctx.user, 'sheets_weight.all') || (hasPermission(ctx.user, 'sheets_weight.own') && mine);
     return {
@@ -1143,6 +1337,7 @@ export class OrdersService {
       reserveUntil: reserveUntil?.toISOString() ?? null,
       reserveExpired: reserveUntil !== null && reserveUntil.getTime() < Date.now(),
       total: Number(o.total),
+      money,
       totalKg: tenthsToKg(
         lineViews.filter((l) => l.state !== 'cancelled').reduce((s, l) => s + (l.kind === 'packs' ? 0 : kgToTenths(l.kind === 'sheets' ? tenthsToKg(reserveTenths(l.billedKg!)) : l.weightKg!)), 0),
       ),
@@ -1159,6 +1354,8 @@ export class OrdersService {
         toWorkshop: mine && status === 'placed' && sheetsOpen && (o.approval === 'none' || o.approval === 'approved'),
         returnFromWorkshop: all && status === 'in_workshop' && !anyCut,
         resolveFact: canWeigh && (status === 'in_workshop' || status === 'ready'),
+        requestCredit: mine && ACTIVE.includes(status) && (money.credit === 'none' || money.credit === 'rejected') && money.left > 0,
+        decideCredit: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide') && creditReq.length > 0,
         requestChange: !all && mine && (status === 'in_workshop' || (status === 'ready' && Boolean(o.workshop_at))) && !issuedAny && !req[0],
         decide: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide'),
         issue: hasPermission(ctx.user, 'issue.goods') && (status === 'ready' || status === 'partially_issued'),
@@ -1239,6 +1436,9 @@ export class OrdersService {
         urgent: r.urgent,
         clientName: r.client,
         managerName: r.manager,
+        // Ф8-2: склад сразу видит, разрешена ли выдача; деньги склад не видит.
+        issueAllowed: view.money.issueAllowed,
+        wholeOnly: view.lines.some((l) => l.batchSheets > 0),
         lines: view.lines
           .filter((l) => l.state !== 'cancelled')
           .map((l) => ({
@@ -1247,8 +1447,8 @@ export class OrdersService {
             label: l.label,
             format: l.format,
             units: l.units,
-            sheet: l.kind === 'sheets' ? `${l.sheetWidthCm}×${l.sheetLengthCm}` : null,
-            sheets: l.sheets,
+            sheet: l.sheetWidthCm ? `${l.sheetWidthCm}×${l.sheetLengthCm}` : null,
+            sheets: l.kind === 'sheets' ? l.billedSheets : l.actualSheets,
             weightKg: l.weightKg,
             state: l.state,
             productId: l.productId,

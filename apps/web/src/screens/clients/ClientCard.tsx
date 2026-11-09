@@ -8,6 +8,7 @@ import { Icon } from '../../icons';
 import { ErrorNote, Field } from '../../ui';
 import { ClientForm } from './ClientForm';
 import { ClientOrders } from '../orders/ClientOrders';
+import { ClientMoney } from '../payments/ClientMoney';
 import { BranchesSection, CallsSection, ContactsSection, DriversSection, Sec, useCardMutation } from './Sections';
 
 function ManagerSelect({ id, value, onChange, managers, empty }: {
@@ -273,6 +274,11 @@ export function ClientCardView({
       <DriversSection card={c} canWork={workAllowed && c.status !== 'rejected'} />
       {c.status === 'active' && <CallsSection card={c} canWork={workAllowed} />}
 
+      {c.status === 'active' && (
+        <Sec title={t('fin.clientTitle')}>
+          <ClientMoney me={me} clientId={c.id} openOrder={(id) => (window.location.hash = `#/orders?id=${id}`)} />
+        </Sec>
+      )}
       {c.status === 'active' && (
         <Sec title={t('clients.orders.title')}>
           <ClientOrders me={me} clientId={c.id} canOrder={c.canOrder} />

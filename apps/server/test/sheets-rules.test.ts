@@ -2,7 +2,7 @@ import { ROLES, billedWeightKg, sheetsWeightRaw, sumSheets, type Role } from '@m
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
-import { pricedProduct, sheetsLine } from './orders-helpers';
+import { payAll, pricedProduct, sheetsLine } from './orders-helpers';
 
 type G = { productId: string; formatId: string };
 
@@ -244,6 +244,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     await take(cut(), roll!, [o.lineId]).expect(204);
     await remainder(cut(), roll!, '160').expect(200);
     await fact(cut(), o, '231.7', 1000).expect(200);
+    await payAll(agents.cashier, clientId);
     await agents.warehouse.post(`/api/orders/${o.id}/issue`).send({ lineIds: [o.lineId] }).expect(204);
     const before = await order(o.id);
     // Заказ выдан — вид Б невозможен, это складское расхождение

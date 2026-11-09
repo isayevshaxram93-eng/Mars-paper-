@@ -26,6 +26,7 @@ const Line = z
     sheetWidthCm: size.nullish().transform((v) => v ?? null),
     sheetLengthCm: size.nullish().transform((v) => v ?? null),
     sheets: z.number().int().min(1).max(MAX_SHEETS).nullish().transform((v) => v ?? null),
+    batchIds: z.array(uuid).min(1).max(50).nullish().transform((v) => v ?? null),
     discount: z.number().int().min(0).max(PRICE_MAX).default(0),
   })
   .refine((l) => l.kind === 'sheets' || Boolean(l.unitIds) !== Boolean(l.count), { path: ['count'], message: 'units_or_count' })
@@ -67,7 +68,9 @@ const FactBody = z.object({
   }),
 });
 const ReasonOnly = z.object({ reason });
-const AgreeBody = z.object({ accept: z.enum(['actual', 'ordered']), note: reason });
+const AgreeBody = z.object({ accept: z.enum(['actual', 'ordered', 'recut']), note: reason });
+const CreditDecideBody = z.object({ approve: z.boolean(), days: z.number().int().min(0).max(365).nullish().transform((v) => v ?? null), note });
+const BatchQuery = z.object({ productId: uuid.optional(), w: z.string().regex(/^\d{1,4}(\.\d)?$/).optional(), l: z.string().regex(/^\d{1,4}(\.\d)?$/).optional() });
 const ToleranceBody = z.object({ value: z.number().int().min(0).max(MAX_SHEET_COUNT_TOLERANCE) });
 const ExtendBody = z.object({ days });
 const SwapBody = z.object({ fromUnitId: uuid, toUnitId: uuid });
@@ -152,6 +155,21 @@ export class OrdersController {
   async fact(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
     const b = parseBody(FactBody, body);
     return this.orders.reportFact(ctx, id, lineId, { actualTenths: b.actualKg, actualSheets: b.actualSheets }, ip);
+  }
+
+  @Post(':id/credit')
+  @RequirePermission('orders.all', 'orders.own')
+  @HttpCode(200)
+  requestCredit(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @ClientIp() ip: string | null) {
+    return this.orders.requestCredit(ctx, id, ip);
+  }
+
+  @Post(':id/credit/decide')
+  @RequirePermission('approvals.decide')
+  @HttpCode(204)
+  async decideCredit(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(CreditDecideBody, body);
+    await this.orders.decideCredit(ctx, id, b.approve, b.days, b.note, ip);
   }
 
   @Post(':id/lines/:lineId/confirm-weight')
@@ -240,7 +258,8 @@ export class SheetBatchesController {
 
   @Get()
   @RequirePermission('stock.view')
-  async list(@CurrentAuth() ctx: AuthContext) {
-    return this.orders.sheetBatches(ctx);
+  async list(@CurrentAuth() ctx: AuthContext, @Query() q: unknown) {
+    const f = parseBody(BatchQuery, q);
+    return this.orders.sheetBatches(ctx, { productId: f.productId, widthCm: f.w, lengthCm: f.l });
   }
 }

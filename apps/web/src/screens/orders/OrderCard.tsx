@@ -52,13 +52,13 @@ function ReasonLine({ label, action, danger, pending, onSubmit, onClose }: { lab
  */
 function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<'none' | 'confirm' | 'actual' | 'ordered'>('none');
+  const [mode, setMode] = useState<'none' | 'confirm' | 'actual' | 'ordered' | 'recut'>('none');
   const confirm = useOrderAction(order.id, (r: string) => api.confirmWeight(order.id, line.id, r), () => setMode('none'));
-  const agree = useOrderAction(order.id, (v: { accept: 'actual' | 'ordered'; note: string }) => api.agreeCount(order.id, line.id, v.accept, v.note), () => setMode('none'));
+  const agree = useOrderAction(order.id, (v: { accept: 'actual' | 'ordered' | 'recut'; note: string }) => api.agreeCount(order.id, line.id, v.accept, v.note), () => setMode('none'));
   const st = line.factState;
   if (!st || st === 'ok') return null;
   if (st === 'none') return <p className="muted small">{t('orders.fact.waiting')}</p>;
-  const made = line.actualSheets ?? 0;
+  const made = (line.actualSheets ?? 0) + line.batchSheets;
   const ordered = line.sheets ?? 0;
   const can = order.can.resolveFact;
   return (
@@ -89,6 +89,11 @@ function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
           <button type="button" className="btn sm" onClick={() => setMode('actual')}>
             {t('orders.fact.acceptActual', { n: fmtSum(made) })}
           </button>
+          {made < ordered && (
+            <button type="button" className="btn ghost sm" onClick={() => setMode('recut')}>
+              {t('orders.fact.recut', { n: fmtSum(ordered - made) })}
+            </button>
+          )}
           {made > ordered && (
             <button type="button" className="btn ghost sm" onClick={() => setMode('ordered')}>
               {t('orders.fact.acceptOrdered', { n: fmtSum(ordered), extra: fmtSum(made - ordered) })}
@@ -99,7 +104,7 @@ function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
       {mode === 'confirm' && (
         <ReasonLine label={t('orders.fact.reason')} action={t('orders.fact.confirmBtn')} pending={confirm.isPending} onSubmit={(r) => confirm.mutate(r)} onClose={() => setMode('none')} />
       )}
-      {(mode === 'actual' || mode === 'ordered') && (
+      {(mode === 'actual' || mode === 'ordered' || mode === 'recut') && (
         <ReasonLine
           label={t('orders.fact.agreement')}
           action={t('common.save')}
@@ -132,6 +137,9 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
           <span className="cl">
             {t(`orders.kinds.${l.kind}`)} · {what}
             {l.pick === 'auto' ? ` · ${t('orders.card.autoPick')}` : ''}
+            {l.kind === 'rolls' && l.sheetWidthCm ? ` · ${t('orders.card.rollCut', { size: `${l.sheetWidthCm}×${l.sheetLengthCm}` })}` : ''}
+            {l.batchSheets > 0 ? ` · ${t('orders.card.fromStock', { n: fmtSum(l.batchSheets), batches: l.batches.map((b) => b.number).join(', ') })}` : ''}
+            {l.madeBefore > 0 && l.factState !== 'ok' ? ` · ${t('orders.card.madeBefore', { n: fmtSum(l.madeBefore) })}` : ''}
           </span>
         </div>
         <span className="num">
@@ -212,11 +220,78 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
           ))}
         </ul>
       )}
-      {l.kind === 'sheets' && l.state === 'open' && <FactPanel order={order} line={l} />}
+      {(l.kind === 'sheets' || l.sheetWidthCm) && l.state === 'open' && <FactPanel order={order} line={l} />}
       {l.weighedAt && (
         <span className="cl">{t('orders.card.weighedBy', { who: l.weighedBy ?? '', date: formatDateTime(l.weighedAt, i18n.language) })}</span>
       )}
     </li>
+  );
+}
+
+/**
+ * Деньги заказа (Ф8-1, Ф8-2): сумма, оплачено, осталось, долг и разрешена ли выдача.
+ * «В долг» — менеджер; решение сверх лимита — главный менеджер со сроком в днях.
+ */
+function OrderMoneyBlock({ o }: { o: OrderView }) {
+  const { t, i18n } = useTranslation();
+  const m = o.money;
+  const [days, setDays] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  const credit = useOrderAction(o.id, () => api.requestCredit(o.id));
+  const decide = useOrderAction(o.id, (v: { approve: boolean; note: string | null }) => api.decideCredit(o.id, v.approve, v.approve ? Number(days || 0) : null, v.note), () => setRejecting(false));
+  if (o.status === 'cancelled' && m.paid === 0) return null;
+  const done = o.status === 'issued' || o.status === 'closed' || o.status === 'cancelled';
+  return (
+    <Sec title={t('fin.orderTitle')}>
+      <div className="money-tiles small">
+        <div className="tile">
+          <span className="lbl">{t('fin.paid')}</span>
+          <Money value={m.paid} />
+        </div>
+        <div className={m.left > 0 ? 'tile warn' : 'tile good'}>
+          <span className="lbl">{t('fin.left')}</span>
+          <Money value={m.left} />
+        </div>
+        {m.debt > 0 && (
+          <div className="tile bad">
+            <span className="lbl">{t('fin.debt')}</span>
+            <Money value={m.debt} />
+          </div>
+        )}
+      </div>
+      <p className={done ? 'cl' : m.issueAllowed ? 'ok-note' : 'warn'}>
+        {!done && <Icon name={m.issueAllowed ? 'check' : 'alert'} />}
+        {done ? t(`fin.payState.${m.payState}`) : m.issueAllowed ? t('fin.issueAllowed') : t('fin.issueBlocked', { sum: fmtSum(m.left) })}
+        {m.dueAt && m.debt > 0 && ` · ${t(m.overdue ? 'fin.overdueAt' : 'fin.dueAt', { date: formatDateTime(m.dueAt, i18n.language) })}`}
+      </p>
+      {m.credit === 'approved' && <p className="cl">{t('fin.creditApproved', { days: m.creditDays ?? 0 })}</p>}
+      {m.credit === 'requested' && <p className="cl">{t('fin.creditRequested')}</p>}
+      {m.credit === 'rejected' && <p className="cl">{t('fin.creditRejected')}</p>}
+      {o.can.requestCredit && (
+        <button type="button" className="btn sm" disabled={credit.isPending} onClick={() => credit.mutate(undefined)}>
+          {t('fin.creditBtn')}
+        </button>
+      )}
+      {o.can.decideCredit &&
+        (rejecting ? (
+          <ReasonLine label={t('orders.card.rejectReason')} action={t('orders.card.reject')} danger pending={decide.isPending} onSubmit={(r) => decide.mutate({ approve: false, note: r })} onClose={() => setRejecting(false)} />
+        ) : (
+          <div className="row-btns credit-decide">
+            <div className="inp short">
+              <input inputMode="numeric" aria-label={t('fin.daysLabel')} placeholder={t('fin.daysLabel')} value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+              <span className="u">{t('fin.days')}</span>
+            </div>
+            <button type="button" className="btn sm" disabled={decide.isPending || !days || Number(days) > 365} onClick={() => decide.mutate({ approve: true, note: null })}>
+              <Icon name="check" />
+              {t('fin.creditApprove')}
+            </button>
+            <button type="button" className="btn sm danger" onClick={() => setRejecting(true)}>
+              {t('orders.card.reject')}
+            </button>
+          </div>
+        ))}
+      <ErrorNote error={credit.error ?? decide.error} />
+    </Sec>
   );
 }
 
@@ -232,13 +307,23 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
     case 'weighed':
       return t('orders.ev.weighed', { kg: fmtKg(String(d.actual)), before: s(d.totalBefore), total: s(d.total) });
     case 'fact':
+      if (d.roll) return t('orders.ev.factRoll', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)) });
       return t(d.recheck ? 'orders.ev.factRecheck' : 'orders.ev.fact', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)), diff: fmtWeight(String(d.diffKg).replace('-', '−')), before: s(d.totalBefore), total: s(d.total) });
     case 'weight_confirmed':
       return t('orders.ev.weightConfirmed', { reason: d.reason });
     case 'count_agreed':
+      if (d.accept === 'recut') return t('orders.ev.countRecut', { n: fmtSum(Number(d.missing)), note: d.note });
       return d.accept === 'actual'
         ? t('orders.ev.countActual', { n: fmtSum(Number(d.billed)), note: d.note, total: s(d.total) })
         : t('orders.ev.countOrdered', { n: fmtSum(Number(d.billed)), extra: fmtSum(Number(d.surplus)), batch: d.batch, note: d.note, total: s(d.total) });
+    case 'paid':
+      return t('orders.ev.paid', { sum: s(d.amount), reason: d.reason });
+    case 'money_returned':
+      return t('orders.ev.moneyReturned', { sum: s(d.amount), reason: d.reason });
+    case 'credit':
+      return d.credit === 'approved' ? t('orders.ev.creditAuto', { days: d.days }) : t('orders.ev.creditRequested', { used: s(d.used), limit: s(d.limit) });
+    case 'credit_decided':
+      return d.approve ? t('orders.ev.creditApproved', { days: d.days }) : t('orders.ev.creditRejected', { note: d.note ?? '' });
     case 'repriced':
       return t('orders.ev.repriced', { before: s(d.totalBefore), total: s(d.total) });
     case 'cut_taken':
@@ -362,6 +447,8 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
         <ErrorNote error={err} />
         {o.status === 'cancelled' && o.cancelReason && <p className="cl">{t('orders.card.cancelledWhy', { reason: o.cancelReason })}</p>}
       </div>
+
+      <OrderMoneyBlock o={o} />
 
       {o.approval === 'pending' && (
         <Sec title={t('orders.card.approvalTitle')}>

@@ -16,7 +16,8 @@ function OrderLineText({ l }: { l: CutterOrderLine }) {
       <b>{l.orderNumber}</b>
       {l.urgent && <span className="badge urgent"><i aria-hidden="true" />{t('orders.urgent')}</span>}
       <span className="muted small">
-        {l.clientName} · {l.sheet} · {t('orders.sheetsN', { count: l.sheets, n: new Intl.NumberFormat('ru-RU').format(l.sheets) })}
+        {l.clientName} · {l.sheet}
+        {l.sheets > 0 && ` · ${t('orders.sheetsN', { count: l.sheets, n: new Intl.NumberFormat('ru-RU').format(l.sheets) })}`}
       </span>
     </span>
   );
@@ -201,7 +202,7 @@ function TakeRoll({ onDone }: { onDone: () => void }) {
  * Сдать листы (Л-5, docs/17): резчик вводит количество и вес готовых листов по заказу.
  * Вес — только сверка с расчётом (±2 кг); сумму заказа считает программа по количеству.
  */
-function FactForm({ line, onSaved }: { line: CutterView['facts'][number]; onSaved: (msg: string) => void }) {
+function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; onSaved: (msg: string) => void; roll?: CutterView['rollCuts'][number] }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [n, setN] = useState('');
@@ -227,8 +228,11 @@ function FactForm({ line, onSaved }: { line: CutterView['facts'][number]; onSave
       noValidate
     >
       <div className="roll-card">
-        <div className="lbl">{t('cutter.fact.title')}</div>
+        <div className="lbl">{roll ? t('cutter.fact.rollTitle') : t('cutter.fact.title')}</div>
         <OrderLineText l={line} />
+        {roll && <p className="muted small">{t('cutter.fact.rollUnits', { units: roll.units.map((u) => `${u.number} (${fmtKg(u.weightKg)} ${t('stock.kg')})`).join(', ') })}</p>}
+        {line.batchSheets > 0 && <p className="muted small">{t('cutter.fact.fromStock', { n: new Intl.NumberFormat('ru-RU').format(line.batchSheets) })}</p>}
+        {line.madeBefore > 0 && <p className="muted small">{t('cutter.fact.recut', { n: new Intl.NumberFormat('ru-RU').format(line.madeBefore) })}</p>}
         {line.recheck && line.previous && (
           <p className="warn">
             <Icon name="alert" />
@@ -271,6 +275,7 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
   const [saved, setSaved] = useState<string | null>(null);
   const mine = q.data?.mine ?? [];
   const facts = q.data?.facts ?? [];
+  const rollCuts = q.data?.rollCuts ?? [];
   return (
     <div className="cutter">
       <div className="cut-top">
@@ -301,7 +306,15 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
             {facts.map((l) => (
               <FactForm key={l.lineId} line={l} onSaved={setSaved} />
             ))}
-            {q.isSuccess && mine.length === 0 && facts.length === 0 && <p className="muted">{t('cutter.nothing')}</p>}
+            {rollCuts.map((r) => (
+              <FactForm
+                key={r.lineId}
+                roll={r}
+                line={{ ...r, sheets: 0, reservedKg: '0', recheck: false, previous: null, madeBefore: 0, batchSheets: 0 }}
+                onSaved={setSaved}
+              />
+            ))}
+            {q.isSuccess && mine.length === 0 && facts.length === 0 && rollCuts.length === 0 && <p className="muted">{t('cutter.nothing')}</p>}
             <button type="button" className={`btn xl${mine.length ? '' : ' primary'}`} onClick={() => { setSaved(null); setTaking(true); }}>
               <Icon name="roll" />
               {mine.length ? t('cutter.takeMore') : t('cutter.take')}

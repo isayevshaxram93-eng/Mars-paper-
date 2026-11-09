@@ -29,9 +29,10 @@ export const PERMISSIONS = [
   // Фактический вес листов: все заказы / свои
   'sheets_weight.all',
   'sheets_weight.own',
-  // Платежи: кассир — наличные; бухгалтер — банк, контроль, отмена
+  // Платежи: кассир — наличные; бухгалтер — банк, контроль, отмена; карта — оба (Ф8-6); отмена — и владелец (Ф8-7)
   'payments.cash',
   'payments.bank',
+  'payments.card',
   'payments.control',
   'payments.cancel',
   // Возврат или зачёт переплаты
@@ -39,6 +40,8 @@ export const PERMISSIONS = [
   'refunds.request',
   'refunds.payout',
   'refunds.offset',
+  // Кредитный лимит и срок оплаты клиента (Ф8-3, Ф8-4)
+  'credit.manage',
   // Поступление: ввод / подтверждение факта (У-1)
   'receiving.enter',
   'receiving.confirm',
@@ -70,6 +73,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'orders.all',
     'approvals.decide',
     'refunds.approve',
+    'payments.cancel',
+    'credit.manage',
     'receiving.enter',
     'delegation.assign',
     'staff.manage',
@@ -85,6 +90,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'approvals.decide',
     'sheets_weight.all',
     'refunds.approve',
+    'credit.manage',
     'receiving.enter',
     'stock_adjust.confirm',
     'staff.manage',
@@ -97,10 +103,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'sheets_weight.own',
     'refunds.request',
   ],
-  cashier: ['stock.view', 'payments.cash', 'refunds.payout'],
+  cashier: ['stock.view', 'payments.cash', 'payments.card', 'refunds.payout'],
   accountant: [
     'stock.view',
     'payments.bank',
+    'payments.card',
     'payments.control',
     'payments.cancel',
     'refunds.payout',
@@ -160,6 +167,7 @@ export const SCREENS = {
   catalog: ['stock.view'],
   warehouse: ['receiving.enter', 'receiving.confirm', 'issue.goods', 'stock_adjust.enter', 'stock_adjust.confirm'],
   cutter: ['cutting.work'],
+  payments: ['payments.cash', 'payments.bank', 'payments.card', 'payments.control', 'payments.cancel'],
   staff: ['staff.manage'],
   journal: ['journal.view'],
   profile: null,

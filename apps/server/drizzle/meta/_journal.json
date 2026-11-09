@@ -57,6 +57,13 @@
       "when": 1794054646925,
       "tag": "0007_sheets_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794199580945,
+      "tag": "0008_finance",
+      "breakpoints": true
     }
   ]
 }

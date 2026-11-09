@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from './schema';
 
 // ======================= Клиенты (Шаг 3) =======================
@@ -33,6 +33,10 @@ export const clients = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     /** Номер версии: два менеджера не перезапишут правки друг друга незаметно. */
     version: integer('version').notNull().default(1),
+    /** Кредитный лимит, целые сумы (Ф8-4, К3-6): 0 — продажа в долг только с разрешения главного менеджера. */
+    creditLimit: bigint('credit_limit', { mode: 'number' }).notNull().default(0),
+    /** Срок оплаты долга в днях после выдачи (Ф8-3). */
+    creditDays: integer('credit_days').notNull().default(0),
   },
   (t) => [
     // К3-3: одинаковые названия и ФИО допустимы — совпадение имени только предупреждение.

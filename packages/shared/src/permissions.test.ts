@@ -30,12 +30,17 @@ const TZ_TABLE: Array<[Permission, string]> = [
   ['sheets_weight.own', '..+....'],
   ['payments.cash', '...+...'],
   ['payments.bank', '....+..'],
+  // Ф8-6: карту вносят кассир и бухгалтер.
+  ['payments.card', '...++..'],
   ['payments.control', '....+..'],
-  ['payments.cancel', '....+..'],
+  // Ф8-7: отменяют оплату бухгалтер и владелец.
+  ['payments.cancel', '+...+..'],
   ['refunds.approve', '++.....'],
   ['refunds.request', '..+....'],
   ['refunds.payout', '...++..'],
   ['refunds.offset', '....+..'],
+  // Ф8-4, К3-6: лимит устанавливают владелец и главный менеджер.
+  ['credit.manage', '++.....'],
   ['receiving.enter', '++.....'],
   ['receiving.confirm', '.....+.'],
   ['cutting.work', '......+'],

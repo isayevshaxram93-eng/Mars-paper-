@@ -1,0 +1,175 @@
+/* Финансы (Шаг 8): деньги клиента и заказа одним взглядом. Цвет состояния — только на рамке и подписи. */
+.client-money {
+  display: grid;
+  gap: 14px;
+}
+.money-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.money-tiles.small {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.money-tiles .tile {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--layer);
+  min-width: 0;
+}
+.money-tiles .tile .lbl {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.money-tiles .tile .money {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.money-tiles .tile.bad {
+  border-color: var(--bad);
+  background: var(--bad-bg);
+}
+.money-tiles .tile.bad .money {
+  color: var(--bad);
+}
+.money-tiles .tile.warn {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+.money-tiles .tile.good {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+}
+.credit-line p {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.pay-form {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+}
+.pay-form .list-h {
+  margin: 0;
+}
+.money-t td .badge {
+  margin-left: 8px;
+}
+.money-t td .cl {
+  display: block;
+}
+.err-text {
+  color: var(--bad);
+}
+.struck {
+  text-decoration: line-through;
+  color: var(--ink-2);
+}
+.day-sum {
+  display: grid;
+  gap: 2px;
+  border-bottom: 1px solid var(--rule);
+}
+.day-sum .lbl {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.day-sum b {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.rowlink-block {
+  all: unset;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+  min-width: 0;
+}
+.rowlink-block:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.batch-offer {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--layer);
+}
+.batch-offer .lbl {
+  margin: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+.credit-decide .inp.short {
+  max-width: 140px;
+}
+.back-link {
+  margin-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .money-tiles,
+  .money-tiles.small {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .money-t th:nth-child(2),
+  .money-t td:nth-child(2) {
+    display: none;
+  }
+}
+
+/* Экран «Оплаты»: главное — деньги выбранного клиента; список и поиск — узкой колонкой слева. */
+.cols.side.pay {
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+}
+.rowlink-block {
+  flex: 1;
+}
+@media (max-width: 1100px) {
+  .cols.side.pay {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pay-form .list-h {
+  padding: 0;
+}
+.money-left {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+.money-left .lbl {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.money-orders .badge {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.client-money .list-h {
+  padding-left: 0;
+  padding-right: 0;
+  margin-bottom: 0;
+}
+.money-tiles.small {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+@media (max-width: 760px) {
+  .money-left {
+    justify-items: start;
+  }
+}

@@ -18,7 +18,7 @@ import {
   type UnitChip,
 } from '@mars/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type LineBody } from '../../api';
 import { Icon } from '../../icons';
@@ -42,6 +42,10 @@ interface Draft {
   length: string;
   sheets: string;
   discount: string;
+  /** Готовые партии склада, целиком (Л-8). */
+  batchIds: string[];
+  /** Целый рулон с резкой на листы (решение 5). */
+  cut: boolean;
 }
 
 const blank = (category: Category = 'roll_paper'): Draft => ({
@@ -58,6 +62,8 @@ const blank = (category: Category = 'roll_paper'): Draft => ({
   length: '',
   sheets: '',
   discount: '',
+  batchIds: [],
+  cut: false,
 });
 
 const int = (v: string) => (/^\d{1,9}$/.test(v.replace(/\s/g, '')) ? Number(v.replace(/\s/g, '')) : null);
@@ -147,6 +153,61 @@ function PickStrip({ units, picked, own, onToggle }: { units: UnitChip[]; picked
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * Готовые листы на складе (Л-8): программа сама предлагает подходящие партии. Партия продаётся
+ * только целиком; можно взять несколько; недостающее режется в том же заказе.
+ */
+function BatchOffer({ d, set }: { d: Draft; set: (patch: Partial<Draft>) => void }) {
+  const { t } = useTranslation();
+  const w = size(d.width);
+  const l = size(d.length);
+  const q = useQuery({
+    queryKey: ['batchOffer', d.productId, w, l],
+    queryFn: ({ signal }) => api.sheetBatches(signal, { productId: d.productId, w: w!, l: l! }),
+    enabled: Boolean(d.productId && w && l),
+  });
+  const list = q.data ?? [];
+  useEffect(() => {
+    // Свои партии изменяемого заказа в списке свободных не видны — их не трогаем.
+    if (!q.data || d.id) return;
+    const ids = d.batchIds.filter((id) => q.data.some((b) => b.id === id));
+    if (ids.length !== d.batchIds.length) set({ batchIds: ids });
+  }, [q.data, d.batchIds, set]);
+  if (!list.length) return null;
+  const picked = list.filter((b) => d.batchIds.includes(b.id)).reduce((x, b) => x + b.sheets, 0);
+  const want = int(d.sheets) ?? 0;
+  return (
+    <div className="batch-offer">
+      <p className="lbl">
+        <Icon name="info" />
+        {t('orders.form.batchesLead')}
+      </p>
+      {list.map((b) => (
+        <label key={b.id} className="check">
+          <input
+            type="checkbox"
+            checked={d.batchIds.includes(b.id)}
+            onChange={(e) => set({ batchIds: e.target.checked ? [...d.batchIds, b.id] : d.batchIds.filter((x) => x !== b.id) })}
+          />
+          <span>
+            {t('orders.form.batchLine', { number: b.number, n: fmtSum(b.sheets) })}
+          </span>
+        </label>
+      ))}
+      {picked > 0 && picked > want && (
+        <p className="warn">
+          <Icon name="alert" />
+          {t('orders.form.batchTooMany', { n: fmtSum(picked) })}
+          <button type="button" className="btn quiet sm" onClick={() => set({ sheets: String(picked) })}>
+            {t('orders.form.batchTakeAll', { n: fmtSum(picked) })}
+          </button>
+        </p>
+      )}
+      {picked > 0 && picked <= want && <p className="muted small">{t('orders.form.batchSplit', { stock: fmtSum(picked), cut: fmtSum(want - picked) })}</p>}
     </div>
   );
 }
@@ -264,6 +325,7 @@ function LineEditor({
               </div>
             )}
           </Field>
+          <BatchOffer d={d} set={set} />
         </div>
       ) : (
         d.formatId && (
@@ -276,6 +338,33 @@ function LineEditor({
                 {d.kind === 'packs' ? t('orders.form.pickPacks') : t('orders.form.pickRolls')}
               </button>
             </div>
+            {d.kind === 'rolls' && d.category === 'roll_paper' && (
+              <label className="check">
+                <input type="checkbox" checked={d.cut} onChange={(e) => set({ cut: e.target.checked })} />
+                <span>{t('orders.form.cutRoll')}</span>
+              </label>
+            )}
+            {d.cut && (
+              <div className="grid2">
+                <Field label={t('orders.form.sheetW')}>
+                  {(id) => (
+                    <div className="inp">
+                      <input id={id} className="wu" inputMode="decimal" value={d.width} onChange={(e) => set({ width: e.target.value })} />
+                      <span className="u">{t('catalog.cm')}</span>
+                    </div>
+                  )}
+                </Field>
+                <Field label={t('orders.form.sheetL')}>
+                  {(id) => (
+                    <div className="inp">
+                      <input id={id} className="wu" inputMode="decimal" value={d.length} onChange={(e) => set({ length: e.target.value })} />
+                      <span className="u">{t('catalog.cm')}</span>
+                    </div>
+                  )}
+                </Field>
+                <p className="muted small">{t('orders.form.cutRollHint')}</p>
+              </div>
+            )}
             {d.mode === 'count' ? (
               <Field label={d.kind === 'packs' ? t('orders.form.packsCount') : t('orders.form.rollsCount')} hint={t('orders.form.countHint')}>
                 {(id, desc) => (
@@ -401,6 +490,8 @@ function draftsFrom(order: OrderView, products: CatalogProduct[], keep: boolean)
         length: l.sheetLengthCm ?? '',
         sheets: l.sheets ? String(l.sheets) : '',
         discount: keep && l.discount ? String(l.discount) : '',
+        batchIds: keep ? l.batches.map((b) => b.id) : [],
+        cut: l.kind === 'rolls' && Boolean(l.sheetWidthCm),
       };
     });
 }
@@ -506,10 +597,11 @@ function FormBody({
         productId: d.productId,
         formatId: d.formatId,
         ...(d.kind === 'sheets'
-          ? { sheetWidthCm: size(d.width), sheetLengthCm: size(d.length), sheets: int(d.sheets) }
+          ? { sheetWidthCm: size(d.width), sheetLengthCm: size(d.length), sheets: int(d.sheets), ...(d.batchIds.length ? { batchIds: d.batchIds } : {}) }
           : d.mode === 'pick'
             ? { unitIds: d.unitIds }
             : { count: int(d.count) }),
+        ...(d.kind === 'rolls' && d.cut ? { sheetWidthCm: size(d.width), sheetLengthCm: size(d.length) } : {}),
         discount: d.discount.trim() ? (int(d.discount) ?? 0) : 0,
       }),
     ),
