@@ -56,6 +56,11 @@ import type {
   InvoiceView,
   InvoiceCreated,
   CancelPreview,
+  ReportKind,
+  ReportView,
+  DebtorRow,
+  ReminderDraft,
+  ReminderView,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -322,6 +327,14 @@ export const api = {
   createInvoice: (orderIds: string[], idempotencyKey: string) => call<InvoiceCreated>('POST', '/invoices', { orderIds, idempotencyKey }),
   cancelInvoice: (id: string, reason: string) => call<void>('POST', `/invoices/${id}/cancel`, { reason }),
   cancelPreview: (id: string, signal?: AbortSignal) => call<CancelPreview>('GET', `/finance/payments/${id}/cancel-preview`, undefined, signal),
+  report: (kind: ReportKind, qs: string, signal?: AbortSignal) => call<ReportView>('GET', `/reports/${kind}?${qs}`, undefined, signal),
+  debtors: (params: { managerId?: string; overdueOnly?: boolean }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ ...(params.managerId ? { managerId: params.managerId } : {}), ...(params.overdueOnly ? { overdueOnly: '1' } : {}) });
+    return call<DebtorRow[]>('GET', `/reports/debtors?${qs}`, undefined, signal);
+  },
+  reminderDraft: (clientId: string, signal?: AbortSignal) => call<ReminderDraft>('GET', `/reminders/draft?clientId=${clientId}`, undefined, signal),
+  openReminder: (body: { clientId: string; contactId: string | null; locale: 'ru' | 'uz'; text: string }) => call<{ url: string; id: number }>('POST', '/reminders', body),
+  reminders: (clientId: string, signal?: AbortSignal) => call<ReminderView[]>('GET', `/reminders?clientId=${clientId}`, undefined, signal),
 };
 
 /** Адрес PDF документа: открывается в новой вкладке для печати (У9-1). */

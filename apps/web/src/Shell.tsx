@@ -66,6 +66,9 @@ export function Shell({
   const { t } = useTranslation();
   const items = NAV.filter((n) => canOpenScreen(me, n.screen));
   const phoneProfileTop = items.length >= PHONE_NAV_LIMIT;
+  // Больше 4 разделов: на телефоне 3 пункта и «Ещё» со списком остальных (DESIGN.md: не больше 4 внизу).
+  const overflow = phoneProfileTop && items.length > PHONE_NAV_LIMIT ? items.slice(PHONE_NAV_LIMIT - 1) : [];
+  const [more, setMore] = useState(false);
   const link = (s: Screen) => ({
     href: s === 'home' ? '#/' : `#/${s}`,
     'aria-current': screen === s ? ('page' as const) : undefined,
@@ -121,13 +124,29 @@ export function Shell({
       </main>
 
       <nav className="bnav" aria-label={t('nav.label')}>
-        {(phoneProfileTop ? items.slice(0, PHONE_NAV_LIMIT) : [...items, { screen: 'profile' as const, icon: 'user' as const }]).map((n) => (
-          <a key={n.screen} {...link(n.screen)}>
+        {(phoneProfileTop ? items.slice(0, overflow.length ? PHONE_NAV_LIMIT - 1 : PHONE_NAV_LIMIT) : [...items, { screen: 'profile' as const, icon: 'user' as const }]).map((n) => (
+          <a key={n.screen} {...link(n.screen)} onClickCapture={() => setMore(false)}>
             <Icon name={n.icon} />
             <span>{t(`nav.${n.screen}`)}</span>
           </a>
         ))}
+        {overflow.length > 0 && (
+          <button type="button" className="bnav-more" aria-expanded={more} aria-current={overflow.some((n) => n.screen === screen) ? 'page' : undefined} onClick={() => setMore((v) => !v)}>
+            <Icon name="sliders" />
+            <span>{t('nav.more')}</span>
+          </button>
+        )}
       </nav>
+      {more && overflow.length > 0 && (
+        <nav className="bnav-sheet" aria-label={t('nav.more')}>
+          {overflow.map((n) => (
+            <a key={n.screen} {...link(n.screen)} onClickCapture={() => setMore(false)}>
+              <Icon name={n.icon} />
+              <span>{t(`nav.${n.screen}`)}</span>
+            </a>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }

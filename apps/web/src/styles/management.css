@@ -40,7 +40,7 @@
 .deputy-list .item {
   align-items: flex-start;
 }
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .mg-tabs {
     border-radius: 0;
     border-left: 0;
@@ -138,7 +138,7 @@
 .wb-on {
   font-size: 13px;
 }
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .wb-lines li {
     flex-direction: column;
     gap: 2px;
@@ -163,4 +163,147 @@
 .cp-list {
   margin: 0;
   padding-left: 18px;
+}
+
+/* ---------- Отчёты (У9-10) ---------- */
+.rep-kinds {
+  padding: 16px 20px 0;
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.rep-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+}
+.rep-bar .fld {
+  min-width: 150px;
+}
+.rep-export {
+  margin-left: auto;
+}
+.rep-tiles .num {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.rep-sec .ph h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.tbl-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.rep-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.rep-tbl th {
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule-strong);
+  white-space: nowrap;
+}
+.rep-tbl td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.rep-tbl .n {
+  text-align: right;
+  white-space: nowrap;
+}
+.rep-tbl tfoot td {
+  font-weight: 600;
+  border-bottom: 0;
+  border-top: 1px solid var(--rule-strong);
+}
+.rep-tbl tr.click {
+  cursor: pointer;
+}
+.rep-tbl tr.click:hover td,
+.rep-tbl tr.click:focus-visible td {
+  background: var(--tint);
+}
+.rep-tbl tr.click:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+.inline-sel select {
+  height: 32px;
+  min-width: 200px;
+}
+.wa-box {
+  margin-top: 8px;
+}
+@media (max-width: 760px) {
+  .rep-export {
+    margin-left: 0;
+  }
+  .rep-bar .fld {
+    min-width: 0;
+    flex: 1 1 140px;
+  }
+  .rep-tbl {
+    min-width: 560px;
+  }
+}
+
+/* Телефон: пункт «Ещё» и список остальных разделов над нижней навигацией. */
+.bnav-more,
+.bnav-sheet {
+  display: none;
+}
+@media (max-width: 760px) {
+  .bnav-more {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .bnav-more[aria-current='page'],
+  .bnav-more[aria-expanded='true'] {
+    color: var(--action);
+    font-weight: 600;
+  }
+  .bnav-sheet {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
+    box-shadow: 0 -8px 24px rgb(28 27 27 / 0.08);
+    z-index: 19;
+    padding: 8px 0;
+  }
+  .bnav-sheet a {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    padding: 0 20px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .bnav-sheet a[aria-current='page'] {
+    color: var(--action);
+    font-weight: 600;
+  }
 }

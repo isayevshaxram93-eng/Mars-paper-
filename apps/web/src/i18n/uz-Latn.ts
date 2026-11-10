@@ -26,6 +26,7 @@ export const uzLatn: Messages = {
     staff: 'Xodimlar',
     journal: 'Jurnal',
     management: 'Boshqaruv',
+    more: 'Yana',
     profile: 'Profil',
   },
   mg: mgUz,

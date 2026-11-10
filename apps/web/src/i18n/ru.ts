@@ -24,6 +24,7 @@ export const ru = {
     staff: 'Сотрудники',
     journal: 'Журнал',
     management: 'Управление',
+    more: 'Ещё',
     profile: 'Профиль',
   },
   mg: mgRu,

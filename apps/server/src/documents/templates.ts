@@ -334,3 +334,42 @@ export function invoiceHtml(
     <div class="foot"><span></span><span>${t.made} · ${date(new Date(), true)}</span></div>`;
   return shell(opts.fontCss, `${t.invoice} ${v.number}`, [page]);
 }
+
+// ---------- Отчёты (У9-10, У9-12) ----------
+
+type ReportView = import('@mars/shared').ReportView;
+type Cell = string | number | null;
+
+/** Значение ячейки отчёта так же, как на экране: сумы целые с разрядами, вес с тремя знаками. */
+export function reportCell(v: Cell, type: import('@mars/shared').ColType): string {
+  if (v === null || v === '') return '';
+  // В строке итога в столбце даты стоит слово «Итого».
+  if ((type === 'date' || type === 'datetime') && Number.isNaN(Date.parse(String(v)))) return String(v);
+  if (type === 'sum' || type === 'int') return sum(Number(v));
+  if (type === 'kg') return Number(v).toLocaleString('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).replace(/ | /g, ' ');
+  if (type === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v).split('-').reverse().join('.') : date(String(v));
+  if (type === 'datetime') return date(String(v), true);
+  return String(v);
+}
+
+export function reportHtml(r: ReportView, opts: { logo: string; fontCss: string; lang: DocLang; requisites: Requisites }): string {
+  const t = T[opts.lang];
+  const summary = r.summary.map((s) => `<div><span class="lbl">${esc(s.label)}</span><b>${esc(reportCell(s.value, s.type))}</b></div>`).join('');
+  const sections = r.sections
+    .map(
+      (s) => `<h2>${esc(s.title)}</h2>
+      <table>
+        <thead><tr>${s.columns.map((c) => `<th${['sum', 'kg', 'int'].includes(c.type) ? ' class="n"' : ''}>${esc(c.label)}</th>`).join('')}</tr></thead>
+        <tbody>${s.rows.map((row) => `<tr>${s.columns.map((c) => `<td${['sum', 'kg', 'int'].includes(c.type) ? ' class="n"' : ''}>${esc(reportCell(row[c.key] ?? null, c.type))}</td>`).join('')}</tr>`).join('')}</tbody>
+        ${s.total ? `<tfoot><tr>${s.columns.map((c) => `<td${['sum', 'kg', 'int'].includes(c.type) ? ' class="n"' : ''}>${esc(reportCell(s.total![c.key] ?? null, c.type))}</td>`).join('')}</tr></tfoot>` : ''}
+      </table>`,
+    )
+    .join('');
+  const page = `
+    ${header(opts.logo, opts.requisites, t)}
+    <h1>${esc(r.title)}</h1>
+    <p class="sub"><span>${esc(r.period)}</span><span>${t.made} · ${date(r.generatedAt, true)}</span></p>
+    <div class="parties sum4">${summary}</div>
+    ${sections}`;
+  return shell(opts.fontCss, r.title, [page]).replace('</style>', 'h2{font-size:12pt;margin:16px 0 6px}.sum4{grid-template-columns:repeat(4,1fr)}.sum4 b{font-size:12pt;display:block}@page{size:A4 landscape}</style>');
+}

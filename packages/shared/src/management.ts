@@ -241,3 +241,89 @@ export interface CancelPreview {
   advanceBefore: number;
   advanceAfter: number;
 }
+
+// ---------- Отчёты (У9-10…У9-13, У9-27) ----------
+
+export const REPORT_KINDS = ['sales', 'payments', 'debts', 'discounts', 'shipments', 'stock', 'overdue'] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
+export type ColType = 'text' | 'sum' | 'kg' | 'int' | 'date' | 'datetime';
+
+export interface ReportColumn {
+  key: string;
+  label: string;
+  type: ColType;
+}
+
+/** Таблица отчёта: одна и та же для экрана, Excel и PDF — цифры совпадают до сума (У9-12). */
+export interface ReportSection {
+  key: string;
+  title: string;
+  columns: ReportColumn[];
+  rows: Array<Record<string, string | number | null | undefined>>;
+  total: Record<string, string | number | null | undefined> | null;
+  /** Строка группы раскрывается фильтром (например, менеджером) — до операций (У9-10). */
+  drill?: { param: 'managerId' | 'clientId' | 'category' | 'method' | 'bucket'; key: string };
+}
+
+export interface ReportFilters {
+  from: string;
+  to: string;
+  managerId?: string;
+  clientId?: string;
+  category?: string;
+  method?: string;
+  bucket?: string;
+  overdueOnly?: boolean;
+}
+
+export interface ReportView {
+  kind: ReportKind;
+  title: string;
+  /** Подпись периода или даты отчёта. */
+  period: string;
+  generatedAt: string;
+  filters: ReportFilters;
+  summary: Array<{ label: string; value: number | string; type: ColType }>;
+  sections: ReportSection[];
+  options: { managers: Array<{ id: string; name: string }> };
+}
+
+/** Строка списка должников (У9-5 плана, У9-10). */
+export interface DebtorRow {
+  clientId: string;
+  clientName: string;
+  managerId: string | null;
+  managerName: string | null;
+  debt: number;
+  overdue: number;
+  nearestDue: string | null;
+  overdueDays: number;
+  limit: number;
+  used: number;
+  buckets: { d30: number; d60: number; d60plus: number };
+  canRemind: boolean;
+}
+
+// ---------- Напоминание WhatsApp (У9-14…У9-16) ----------
+
+export interface ReminderDraft {
+  clientId: string;
+  clientName: string;
+  phones: Array<{ contactId: string | null; label: string; phone: string; payment: boolean }>;
+  defaultContactId: string | null;
+  debt: number;
+  orders: string[];
+  due: string | null;
+  texts: { ru: string; uz: string };
+}
+
+export interface ReminderView {
+  id: number;
+  at: string;
+  by: string | null;
+  phone: string;
+  locale: string;
+  text: string;
+  debt: number;
+  status: 'opened';
+}
