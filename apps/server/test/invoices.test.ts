@@ -76,6 +76,26 @@ describe('счета на оплату и отмена оплаты', () => {
     expect((await mgr().get(`/api/invoices?orderId=${o1}`).expect(200)).body.map((r: { id: string }) => r.id).sort()).toEqual([i1.id, i2.id].sort());
   });
 
+  it('одновременно несколько сотрудников: номера счетов и накладных без повторов и пропусков', async () => {
+    const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 10_000 });
+    const units = await inStock(g, ['10.0', '11.0', '12.0', '13.0', '14.0', '15.0']);
+    const clientId = await addClient(gm(), users.manager.id);
+    const orders = [];
+    for (const u of units) orders.push(await rollOrder(clientId, g, u));
+    const inv = await Promise.all(orders.map((o, i) => (i % 2 ? gm() : mgr()).post('/api/invoices').send({ orderIds: [o] })));
+    expect(inv.map((r) => r.status)).toEqual(orders.map(() => 201));
+    const nums = inv.map((r) => Number(r.body.number.slice(-4))).sort((a, b) => a - b);
+    expect(nums.every((n, i) => i === 0 || n === nums[i - 1]! + 1)).toBe(true);
+    const views = await Promise.all(orders.map((o) => gm().get(`/api/orders/${o}`).then((r) => r.body)));
+    const wb = await Promise.all(views.map((v, i) => (i % 2 ? gm() : mgr()).post('/api/waybills').send({ lineIds: [v.lines[0].id], driver: { name: 'Тестовый Водитель', phone: '901234567', plate: '01 A 123 BC' } })));
+    expect(wb.map((r) => r.status)).toEqual(orders.map(() => 201));
+    const wn = wb.map((r) => Number(r.body.number.slice(2))).sort((a, b) => a - b);
+    expect(wn.every((n, i) => i === 0 || n === wn[i - 1]! + 1)).toBe(true);
+    // Одна позиция — в одной действующей накладной, даже если нажали одновременно
+    const dup = await Promise.all([mgr(), gm()].map((a) => a.post('/api/waybills').send({ lineIds: [views[0].lines[0].id], driver: { name: 'Тестовый Водитель', phone: '901234567', plate: '01 A 123 BC' } })));
+    expect(dup.every((r) => r.status === 409)).toBe(true);
+  });
+
   it('права: выставляют и отменяют менеджер (свои), ГМ, владелец; кассир и бухгалтер — смотрят и печатают (У9-24)', async () => {
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 10_000 });
     const [a] = await inStock(g, ['100.0']);

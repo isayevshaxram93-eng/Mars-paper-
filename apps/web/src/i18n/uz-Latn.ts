@@ -95,6 +95,8 @@ export const uzLatn: Messages = {
     server: 'Dastur serveri',
     database: 'Maʼlumotlar bazasi',
     migrations: 'Qoʻllangan migratsiyalar',
+    backup: 'Oxirgi nusxa',
+    backupNone: 'hali nusxalar yoʻq',
     version: 'Dastur versiyasi',
     checked: 'Tekshirildi',
     ok: 'Ishlayapti',

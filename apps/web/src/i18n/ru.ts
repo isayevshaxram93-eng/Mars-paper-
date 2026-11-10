@@ -93,6 +93,8 @@ export const ru = {
     server: 'Сервер программы',
     database: 'База данных',
     migrations: 'Применено миграций',
+    backup: 'Последняя копия',
+    backupNone: 'копий ещё нет',
     version: 'Версия программы',
     checked: 'Проверено',
     ok: 'Работает',

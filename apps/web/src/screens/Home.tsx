@@ -21,6 +21,22 @@ function StatusRow({ label, ok, value }: { label: string; ok: boolean | null; va
   );
 }
 
+/** Последняя резервная копия и проверка её восстановления (№40, У9-23) — владельцу. */
+function BackupRow() {
+  const { t, i18n } = useTranslation();
+  const q = useQuery({ queryKey: ['backups'], queryFn: ({ signal }) => api.backups(signal), refetchInterval: 60_000 });
+  const last = q.data?.items[0];
+  if (!q.data) return null;
+  const ok = last ? last.status === 'ok' && last.verifyStatus !== 'failed' : false;
+  return (
+    <StatusRow
+      label={t('status.backup')}
+      ok={last ? ok : false}
+      value={last ? `${formatDateTime(last.startedAt, i18n.language)} · ${t(`mg.bk.status.${last.status}`)}${last.status === 'ok' ? ` · ${t(`mg.bk.verify.${last.verifyStatus}`)}` : ''}` : t('status.backupNone')}
+    />
+  );
+}
+
 /** Состояние сервера и базы — для владельца (он отвечает за копии и работу программы). */
 function SystemStatus() {
   const { t, i18n } = useTranslation();
@@ -62,6 +78,7 @@ function SystemStatus() {
             </div>
           </>
         )}
+        <BackupRow />
       </div>
       {dbOk === false && <p className="note">{t('status.hint')}</p>}
     </section>
