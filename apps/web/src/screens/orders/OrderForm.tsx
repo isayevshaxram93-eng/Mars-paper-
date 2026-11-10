@@ -18,7 +18,7 @@ import {
   type UnitChip,
 } from '@mars/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent, useEffect } from 'react';
+import { useRef, useState, type FormEvent, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type LineBody } from '../../api';
 import { Icon } from '../../icons';
@@ -572,6 +572,12 @@ function FormBody({
   const [urgent, setUrgent] = useState(order?.urgent ?? false);
   const [note, setNote] = useState(order?.note ?? '');
   const [days, setDays] = useState(order?.reserveDays ?? DEFAULT_RESERVE_DAYS);
+  // Новый заказ: срок резерва по умолчанию из настроек (У9-17), пока менеджер не выбрал свой.
+  const pub = useQuery({ queryKey: ['settings', 'public'], queryFn: ({ signal }) => api.publicSettings(signal), enabled: !order, staleTime: 60_000 });
+  const daysTouched = useRef(false);
+  useEffect(() => {
+    if (!order && pub.data && !daysTouched.current) setDays(pub.data.reserveDaysDefault);
+  }, [order, pub.data]);
   const [key] = useState(newKey); // одно оформление — один ключ: повторное нажатие не создаёт второй заказ (T-32)
   const own = new Set(order ? order.lines.flatMap((l) => l.units.map((u) => u.id)) : []);
   const cats = [...new Set(lines.map((l) => l.category))];
@@ -676,7 +682,7 @@ function FormBody({
             <span className="lbl-like">{t('orders.form.reserveDays')}</span>
             <div className="seg-ctl" role="group" aria-label={t('orders.form.reserveDays')}>
               {ORDER_RESERVE_DAYS.map((n) => (
-                <button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>
+                <button key={n} type="button" aria-pressed={days === n} onClick={() => { daysTouched.current = true; setDays(n); }}>
                   {t('orders.days', { count: n })}
                 </button>
               ))}

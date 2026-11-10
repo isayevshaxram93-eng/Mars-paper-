@@ -21,7 +21,7 @@ export interface LoginResult {
   me: Me;
 }
 
-export function toMe(u: Pick<UserRow, 'id' | 'login' | 'fullName' | 'role' | 'staffAdmin' | 'locale' | 'mustChangePassword'>): Me {
+export function toMe(u: Pick<UserRow, 'id' | 'login' | 'fullName' | 'role' | 'staffAdmin' | 'locale' | 'mustChangePassword'>, deputyUntil: Date | null = null): Me {
   if (!isRole(u.role) || !isLocale(u.locale)) throw new Error(`Повреждённая запись сотрудника ${u.id}`);
   return {
     id: u.id,
@@ -31,6 +31,7 @@ export function toMe(u: Pick<UserRow, 'id' | 'login' | 'fullName' | 'role' | 'st
     staffAdmin: u.staffAdmin,
     locale: u.locale,
     mustChangePassword: u.mustChangePassword,
+    deputyUntil: deputyUntil ? deputyUntil.toISOString() : null,
   };
 }
 
@@ -143,7 +144,7 @@ export class AuthService {
       await tx.insert(loginAttempts).values({ login, ip, success: true });
       await this.audit.write(tx, { actorId: user.id, action: 'auth.login', objectType: 'user', objectId: user.id, ip });
     });
-    return { token, maxAgeMs, me: toMe(user) };
+    return { token, maxAgeMs, me: toMe(user, await this.deputyUntil(user.id)) };
   }
 
   private async recordAttempt(login: string, ip: string | null, success: boolean): Promise<void> {
@@ -229,7 +230,15 @@ export class AuthService {
     if (now.getTime() - row.s.lastSeenAt.getTime() > TOUCH_EVERY_MS) {
       await this.db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, row.s.id));
     }
-    return { sessionId: row.s.id, user: toMe(row.u) };
+    return { sessionId: row.s.id, user: toMe(row.u, await this.deputyUntil(row.u.id)) };
+  }
+
+  /** Действующее назначение временным заместителем заведующего складом (№22, У9-23): до какого момента. */
+  async deputyUntil(userId: string): Promise<Date | null> {
+    const { rows } = await this.db.execute<{ until: string | null }>(sql`
+      select max(ends_at) as until from delegations
+       where user_id = ${userId} and revoked_at is null and starts_at <= now() and ends_at > now()`);
+    return rows[0]?.until ? new Date(rows[0].until) : null;
   }
 
   async logout(ctx: AuthContext, ip: string | null): Promise<void> {
@@ -302,7 +311,7 @@ export class AuthService {
         newValues: { otherSessionsEnded: n, wasTemporary: user.mustChangePassword },
         ip,
       });
-      return toMe(updated!);
+      return toMe(updated!, await this.deputyUntil(updated!.id));
     });
   }
 
@@ -325,7 +334,7 @@ export class AuthService {
           ip,
         });
       }
-      return toMe(updated!);
+      return toMe(updated!, await this.deputyUntil(updated!.id));
     });
   }
 

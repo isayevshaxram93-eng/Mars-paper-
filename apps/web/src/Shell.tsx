@@ -11,8 +11,7 @@ export const NAV: Array<{ screen: Screen; icon: IconName }> = [
   { screen: 'catalog', icon: 'roll' },
   { screen: 'warehouse', icon: 'truck' },
   { screen: 'payments', icon: 'wallet' },
-  { screen: 'staff', icon: 'badge' },
-  { screen: 'journal', icon: 'file' },
+  { screen: 'management', icon: 'sliders' },
 ];
 
 /**
@@ -24,10 +23,10 @@ export const PHONE_NAV_LIMIT = 4;
 
 function parseHash(): Screen {
   const s = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-  return s === 'clients' || s === 'orders' || s === 'catalog' || s === 'warehouse' || s === 'payments' || s === 'staff' || s === 'journal' || s === 'profile' ? s : 'home';
+  return s === 'clients' || s === 'orders' || s === 'catalog' || s === 'warehouse' || s === 'payments' || s === 'management' || s === 'profile' ? s : 'home';
 }
 
-/** Текущий раздел из адреса (#/staff). Недоступный раздел открывает «Мои дела». */
+/** Текущий раздел из адреса (#/management). Недоступный раздел открывает «Мои дела». */
 export function useScreen(me: Me): [Screen, (s: Screen, query?: string) => void] {
   const [screen, setScreen] = useState<Screen>(parseHash);
   useEffect(() => {

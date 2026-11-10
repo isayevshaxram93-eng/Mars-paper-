@@ -10,6 +10,7 @@ import './styles/catalog.css';
 import './styles/stock.css';
 import './styles/orders.css';
 import './styles/finance.css';
+import './styles/management.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
-import { LINE_KINDS, MAX_LINES, MAX_SHEETS, MAX_UNITS_PER_LINE, ORDER_RESERVE_DAYS, PRICE_MAX, SIZE_PATTERN, UNIT_WEIGHT_MAX_TENTHS, MAX_SHEET_COUNT_TOLERANCE, parseKg } from '@mars/shared';
+import { LINE_KINDS, MAX_LINES, MAX_SHEETS, MAX_UNITS_PER_LINE, ORDER_RESERVE_DAYS, PRICE_MAX, SIZE_PATTERN, UNIT_WEIGHT_MAX_TENTHS, parseKg } from '@mars/shared';
 import { z } from 'zod';
 import { ClientIp, CurrentAuth, RequirePermission, type AuthContext } from '../auth/auth.decorators';
 import { parseBody } from '../common/errors';
@@ -36,7 +36,8 @@ const CreateBody = z.object({
   clientId: uuid,
   urgent: z.boolean().default(false),
   note,
-  reserveDays: days.default(3),
+  // Не указан — срок по умолчанию из настроек (У9-17).
+  reserveDays: days.nullish().transform((v) => v ?? null),
   idempotencyKey: z.string().min(8).max(64).nullish().transform((v) => v ?? null),
   lines: z.array(Line).min(1).max(MAX_LINES),
 });
@@ -44,7 +45,8 @@ const UpdateBody = z.object({
   version: z.number().int().min(1),
   urgent: z.boolean().default(false),
   note,
-  reserveDays: days.default(3),
+  // Не указан — срок по умолчанию из настроек (У9-17).
+  reserveDays: days.nullish().transform((v) => v ?? null),
   lines: z.array(Line).min(1).max(MAX_LINES),
 });
 const ListQuery = z.object({
@@ -71,7 +73,6 @@ const ReasonOnly = z.object({ reason });
 const AgreeBody = z.object({ accept: z.enum(['actual', 'ordered', 'recut']), note: reason });
 const CreditDecideBody = z.object({ approve: z.boolean(), days: z.number().int().min(0).max(365).nullish().transform((v) => v ?? null), note });
 const BatchQuery = z.object({ productId: uuid.optional(), w: z.string().regex(/^\d{1,4}(\.\d)?$/).optional(), l: z.string().regex(/^\d{1,4}(\.\d)?$/).optional() });
-const ToleranceBody = z.object({ value: z.number().int().min(0).max(MAX_SHEET_COUNT_TOLERANCE) });
 const ExtendBody = z.object({ days });
 const SwapBody = z.object({ fromUnitId: uuid, toUnitId: uuid });
 const IssueBody = z.object({ lineIds: z.array(uuid).min(1).max(MAX_LINES) });
@@ -230,24 +231,6 @@ export class OrdersController {
   @HttpCode(204)
   async issue(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
     await this.orders.issue(ctx, id, parseBody(IssueBody, body).lineIds, ip);
-  }
-}
-
-/** Параметры (Л-6): порог по количеству листов. Видят все, меняют владелец и главный менеджер. */
-@Controller('settings')
-export class SettingsController {
-  constructor(private readonly orders: OrdersService) {}
-
-  @Get('sheet-count-tolerance')
-  async tolerance() {
-    return { value: await this.orders.sheetCountTolerance() };
-  }
-
-  @Put('sheet-count-tolerance')
-  @RequirePermission('prices.manage')
-  @HttpCode(204)
-  async setTolerance(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
-    await this.orders.setSheetCountTolerance(ctx, parseBody(ToleranceBody, body).value, ip);
   }
 }
 

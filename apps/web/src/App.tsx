@@ -7,13 +7,13 @@ import { setLocale } from './i18n';
 import { Icon } from './icons';
 import { FirstPasswordScreen, LoginScreen } from './screens/AuthScreens';
 import { HomeScreen } from './screens/Home';
-import { JournalScreen } from './screens/Journal';
 import { ProfileScreen } from './screens/Profile';
 import { ClientsScreen, type ClientsPanel } from './screens/clients/ClientsScreen';
 import { CatalogScreen, type CatalogPanel } from './screens/catalog/CatalogScreen';
 import { CutterScreen } from './screens/stock/CutterScreen';
 import { WarehouseScreen, type WarehousePanel } from './screens/stock/WarehouseScreen';
-import { StaffScreen, type StaffPanel } from './screens/Staff';
+import { type StaffPanel } from './screens/Staff';
+import { ManagementScreen, useMgTab } from './screens/management/ManagementScreen';
 import { OrdersScreen, panelFromHash, type OrdersPanel } from './screens/orders/OrdersScreen';
 import { PaymentsScreen } from './screens/payments/PaymentsScreen';
 import { Shell, useScreen } from './Shell';
@@ -36,6 +36,7 @@ function Workspace({ me }: { me: Me }) {
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
+  const [mgTab] = useMgTab(me);
   const title = t(`nav.${screen}`);
 
   const action =
@@ -59,7 +60,7 @@ function Workspace({ me }: { me: Me }) {
         <Icon name="plus" />
         <span className="lbl">{t('warehouse.receipt.new')}</span>
       </button>
-    ) : screen === 'staff' ? (
+    ) : screen === 'management' && mgTab === 'staff' ? (
       <button type="button" className="btn primary" onClick={() => setStaffPanel({ kind: 'create' })}>
         <Icon name="userplus" />
         <span className="lbl">{t('staff.add')}</span>
@@ -77,8 +78,7 @@ function Workspace({ me }: { me: Me }) {
       {screen === 'catalog' && <CatalogScreen me={me} panel={catalogPanel} setPanel={setCatalogPanel} />}
       {screen === 'warehouse' && <WarehouseScreen me={me} panel={warehousePanel} setPanel={setWarehousePanel} />}
       {screen === 'payments' && <PaymentsScreen me={me} />}
-      {screen === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
-      {screen === 'journal' && <JournalScreen />}
+      {screen === 'management' && <ManagementScreen me={me} staffPanel={staffPanel} setStaffPanel={setStaffPanel} />}
       {screen === 'profile' && <ProfileScreen me={me} go={go} />}
     </Shell>
   );

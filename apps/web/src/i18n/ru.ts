@@ -1,4 +1,6 @@
 // Русские тексты интерфейса.
+import { mgRu } from './mg.ru';
+
 export const ru = {
   lang: { label: 'Язык', ru: 'RU', uz: 'UZ', ruFull: 'Русский', uzFull: 'Oʻzbekcha' },
   roles: {
@@ -21,8 +23,10 @@ export const ru = {
     cutter: 'Резка',
     staff: 'Сотрудники',
     journal: 'Журнал',
+    management: 'Управление',
     profile: 'Профиль',
   },
+  mg: mgRu,
   common: {
     save: 'Сохранить',
     cancel: 'Отмена',
@@ -955,6 +959,7 @@ export const ru = {
         driver_updated: 'Изменены данные водителя',
         driver_removed: 'Водитель убран',
         call_logged: 'Записан разговор',
+        reminder_opened: 'Открыто напоминание в WhatsApp',
         access_requested: 'Запрос на чужого клиента',
         access_decided: 'Решение по запросу на клиента',
         access_granted: 'Выдан доступ к клиентам',
@@ -994,6 +999,9 @@ export const ru = {
         credit_decided: 'Решение по продаже в долг',
         batches_reserved: 'Готовые партии добавлены в заказ',
         issued: 'Заказ выдан со склада',
+        closed: 'Заказ закрыт',
+        close_requested: 'Запрос «Закрыть по факту»',
+        close_decided: 'Решение по запросу «Закрыть по факту»',
       },
 
       finance: {
@@ -1005,6 +1013,35 @@ export const ru = {
         credit_set: 'Изменён кредитный лимит клиента',
       },      settings: {
         changed: 'Изменены настройки',
+      },
+      delegation: {
+        assigned: 'Назначен временный заместитель заведующего складом',
+        revoked: 'Назначение заместителя отменено',
+      },
+      waybill: {
+        created: 'Оформлена накладная',
+        returned: 'Накладная возвращена менеджеру',
+        cancelled: 'Накладная отменена',
+        issued: 'Товар выдан по накладной',
+        blocked: 'Выдача по накладной заблокирована',
+        correction_requested: 'Оформлена корректировка накладной',
+        correction_decided: 'Решение по корректировке накладной',
+      },
+      invoice: {
+        created: 'Выставлен счёт на оплату',
+        updated: 'Счёт обновлён (новая версия)',
+        cancelled: 'Счёт отменён',
+      },
+      report: {
+        exported: 'Отчёт выгружен в файл',
+      },
+      backup: {
+        created: 'Создана резервная копия',
+        failed: 'Резервная копия не создана',
+        verified: 'Проверено восстановление копии',
+      },
+      pricelist: {
+        exported: 'Выгружен прайс-лист',
       },
       catalog: {
         product_created: 'Добавлен товар в каталог',

@@ -139,3 +139,6 @@ export * from './schema.stock';
 // Заказы (шаг 6).
 export * from './schema.orders';
 export * from './schema.finance';
+
+// Управление (шаг 9).
+export * from './schema.management';

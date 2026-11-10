@@ -51,6 +51,14 @@ const TZ_TABLE: Array<[Permission, string]> = [
   ['staff.manage', '++.....'],
   ['journal.view', '+......'],
   ['backups.manage', '+......'],
+  // Шаг 9 (docs/18): У9-17 — настройки; У9-13 — отчёты; У9-15 — напоминания; У9-24 — счета.
+  ['settings.manage', '++.....'],
+  ['reports.all', '++.....'],
+  ['reports.finance', '....+..'],
+  ['reports.own', '..+....'],
+  ['reminders.any', '++.....'],
+  ['reminders.own', '..+....'],
+  ['invoices.view', '...++..'],
 ];
 const COLS: Role[] = ['owner', 'chief_manager', 'manager', 'cashier', 'accountant', 'warehouse', 'cutter'];
 
@@ -63,6 +71,17 @@ describe('права сотрудников (ТЗ 1.1, раздел 8)', () => {
         expect(ROLE_PERMISSIONS[role].includes(perm), `${role} → ${perm}`).toBe(row[i] === '+');
       });
     }
+  });
+
+  it('временный заместитель получает права склада только в срок назначения (№22, У9-23)', () => {
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const past = new Date(Date.now() - 1000).toISOString();
+    expect(hasPermission({ role: 'manager', staffAdmin: false, deputyUntil: later }, 'issue.goods')).toBe(true);
+    expect(hasPermission({ role: 'manager', staffAdmin: false, deputyUntil: later }, 'receiving.confirm')).toBe(true);
+    expect(hasPermission({ role: 'manager', staffAdmin: false, deputyUntil: past }, 'issue.goods')).toBe(false);
+    expect(hasPermission({ role: 'manager', staffAdmin: false, deputyUntil: null }, 'issue.goods')).toBe(false);
+    // Права склада не добавляют прав управления складом
+    expect(hasPermission({ role: 'manager', staffAdmin: false, deputyUntil: later }, 'stock_adjust.confirm')).toBe(false);
   });
 
   it('главный менеджер управляет сотрудниками только с полномочием владельца (В-22)', () => {
@@ -84,13 +103,14 @@ describe('права сотрудников (ТЗ 1.1, раздел 8)', () => {
     expect(ASSIGNABLE_ROLES).not.toContain('owner');
   });
 
-  it('разделы: сотрудники — владелец и уполномоченный ГМ, журнал — только владелец', () => {
+  it('разделы: «Управление» — руководство, бухгалтер и менеджер (свои отчёты); склад, касса и резчик — нет', () => {
     for (const role of ROLES) {
       const a = { role, staffAdmin: true };
       expect(canOpenScreen(a, 'home')).toBe(true);
       expect(canOpenScreen(a, 'profile')).toBe(true);
-      expect(canOpenScreen(a, 'staff')).toBe(role === 'owner' || role === 'chief_manager');
-      expect(canOpenScreen(a, 'journal')).toBe(role === 'owner');
+      expect(canOpenScreen(a, 'management')).toBe(['owner', 'chief_manager', 'manager', 'accountant'].includes(role));
+      expect(hasPermission(a, 'staff.manage')).toBe(role === 'owner' || role === 'chief_manager');
+      expect(hasPermission(a, 'journal.view')).toBe(role === 'owner');
       expect(canOpenScreen(a, 'clients')).toBe(['owner', 'chief_manager', 'manager'].includes(role));
       expect(canOpenScreen(a, 'catalog')).toBe(role !== 'cutter');
     }

@@ -10,6 +10,8 @@ export interface Me {
   staffAdmin: boolean;
   locale: Locale;
   mustChangePassword: boolean;
+  /** Временный заместитель заведующего складом до этого момента (№22, У9-23); нет назначения — null. */
+  deputyUntil: string | null;
 }
 
 export type StaffStatus = 'active' | 'blocked';
@@ -159,5 +161,26 @@ export const AUDIT_ACTIONS = [
   'order.credit_requested',
   'order.credit_decided',
   'order.batches_reserved',
+  'order.closed',
+  'order.close_requested',
+  'order.close_decided',
+  'delegation.assigned',
+  'delegation.revoked',
+  'waybill.created',
+  'waybill.returned',
+  'waybill.cancelled',
+  'waybill.issued',
+  'waybill.blocked',
+  'waybill.correction_requested',
+  'waybill.correction_decided',
+  'invoice.created',
+  'invoice.updated',
+  'invoice.cancelled',
+  'client.reminder_opened',
+  'report.exported',
+  'backup.created',
+  'backup.failed',
+  'backup.verified',
+  'pricelist.exported',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

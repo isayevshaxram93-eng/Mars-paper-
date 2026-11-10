@@ -1,4 +1,5 @@
 import type { Messages } from './ru';
+import { mgUz } from './mg.uz';
 
 // Oʻzbekcha (lotin) matnlar. Qoralama: atamalarni kompaniya tomonidan
 // tayinlangan tekshiruvchi tasdiqlashi kerak (TZ 1.1, 11-boʻlim).
@@ -24,8 +25,10 @@ export const uzLatn: Messages = {
     cutter: 'Kesish',
     staff: 'Xodimlar',
     journal: 'Jurnal',
+    management: 'Boshqaruv',
     profile: 'Profil',
   },
+  mg: mgUz,
   common: {
     save: 'Saqlash',
     cancel: 'Bekor qilish',
@@ -958,6 +961,7 @@ export const uzLatn: Messages = {
         driver_updated: 'Haydovchi maʼlumotlari oʻzgartirildi',
         driver_removed: 'Haydovchi olib tashlandi',
         call_logged: 'Suhbat yozildi',
+        reminder_opened: 'WhatsAppda eslatma ochildi',
         access_requested: 'Boshqa mijozga soʻrov',
         access_decided: 'Mijoz soʻrovi boʻyicha qaror',
         access_granted: 'Mijozlarga ruxsat berildi',
@@ -997,6 +1001,9 @@ export const uzLatn: Messages = {
         credit_decided: 'Qarzga sotish boʻyicha qaror',
         batches_reserved: 'Tayyor partiyalar buyurtmaga qoʻshildi',
         issued: 'Buyurtma ombordan berildi',
+        closed: 'Buyurtma yopildi',
+        close_requested: '«Fakt boʻyicha yopish» soʻrovi',
+        close_decided: '«Fakt boʻyicha yopish» soʻrovi boʻyicha qaror',
       },
 
       finance: {
@@ -1008,6 +1015,35 @@ export const uzLatn: Messages = {
         credit_set: 'Mijoz kredit limiti oʻzgartirildi',
       },      settings: {
         changed: 'Sozlamalar oʻzgartirildi',
+      },
+      delegation: {
+        assigned: 'Ombor mudirining vaqtinchalik oʻrinbosari tayinlandi',
+        revoked: 'Oʻrinbosar tayinlovi bekor qilindi',
+      },
+      waybill: {
+        created: 'Yuk xati rasmiylashtirildi',
+        returned: 'Yuk xati menejerga qaytarildi',
+        cancelled: 'Yuk xati bekor qilindi',
+        issued: 'Tovar yuk xati boʻyicha berildi',
+        blocked: 'Yuk xati boʻyicha berish toʻxtatildi',
+        correction_requested: 'Yuk xatiga tuzatish rasmiylashtirildi',
+        correction_decided: 'Yuk xatiga tuzatish boʻyicha qaror',
+      },
+      invoice: {
+        created: 'Toʻlov uchun hisob chiqarildi',
+        updated: 'Hisob yangilandi (yangi versiya)',
+        cancelled: 'Hisob bekor qilindi',
+      },
+      report: {
+        exported: 'Hisobot faylga yuklandi',
+      },
+      backup: {
+        created: 'Zaxira nusxa yaratildi',
+        failed: 'Zaxira nusxa yaratilmadi',
+        verified: 'Nusxani tiklash tekshirildi',
+      },
+      pricelist: {
+        exported: 'Narxlar roʻyxati yuklandi',
       },
       catalog: {
         product_created: 'Katalogga tovar qoʻshildi',

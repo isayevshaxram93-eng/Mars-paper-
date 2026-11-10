@@ -26,6 +26,8 @@ export interface AuthContext {
     staffAdmin: boolean;
     locale: Locale;
     mustChangePassword: boolean;
+    /** Временный заместитель заведующего складом до этого момента (№22, У9-23). */
+    deputyUntil: string | null;
   };
 }
 

@@ -64,6 +64,10 @@ export const orders = pgTable(
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by').references(() => users.id),
     cancelReason: text('cancel_reason'),
+    /** «Закрыт» (У9-8): полная выдача или «Закрыть по факту» (У9-22, У9-26). */
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedBy: uuid('closed_by').references(() => users.id),
+    closeReason: text('close_reason'),
   },
   (t) => [
     uniqueIndex('orders_number_key').on(t.number),
@@ -208,7 +212,7 @@ export const orderRequests = pgTable(
   },
   (t) => [
     uniqueIndex('order_requests_pending_key').on(t.orderId, t.kind).where(sql`${t.status} = 'pending'`),
-    check('order_requests_kind_check', sql`${t.kind} in ('price', 'change', 'credit')`),
+    check('order_requests_kind_check', sql`${t.kind} in ('price', 'change', 'credit', 'close')`),
     check('order_requests_status_check', sql`${t.status} in ('pending', 'approved', 'rejected', 'withdrawn')`),
   ],
 );

@@ -13,7 +13,6 @@ import {
   sumByCount,
   sumSheets,
   weightDeviation,
-  DEFAULT_SHEET_COUNT_TOLERANCE,
   type FactResult,
   type SheetBatchView,
   sumByWeight,
@@ -40,6 +39,7 @@ import { DB, PG_POOL } from '../db/db.tokens';
 import type { Tx } from '../db/db.types';
 import { FinanceService } from '../finance/finance.service';
 import { StockService, notEnough } from '../stock/stock.service';
+import { SettingsService } from '../settings/settings.service';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const DAY = 86_400_000;
@@ -66,7 +66,8 @@ export interface OrderInput {
   clientId: string;
   urgent: boolean;
   note: string | null;
-  reserveDays: number;
+  /** null — срок резерва по умолчанию из настроек (У9-17). */
+  reserveDays: number | null;
   idempotencyKey: string | null;
   lines: LineInput[];
 }
@@ -75,7 +76,7 @@ export interface OrderUpdate {
   version: number;
   urgent: boolean;
   note: string | null;
-  reserveDays: number;
+  reserveDays: number | null;
   lines: LineInput[];
 }
 
@@ -155,6 +156,7 @@ export class OrdersService {
     private readonly audit: AuditService,
     private readonly stock: StockService,
     private readonly finance: FinanceService,
+    private readonly settings: SettingsService,
   ) {}
 
   private all(ctx: AuthContext) {
@@ -381,6 +383,7 @@ export class OrdersService {
     const { rows: c } = await this.pool.query(`select status from clients where id = $1`, [input.clientId]);
     if (c[0]?.status !== 'active') throw Errors.badRequest('Заказ оформляется только для подтверждённого клиента');
     const lines = await this.prepare(input.lines, new Map());
+    input = { ...input, reserveDays: input.reserveDays ?? (await this.settings.current()).reserveDaysDefault };
     try {
       return await this.db.transaction(async (tx) => {
         // К3-2: разовое разрешение гасится вместе с созданием заказа.
@@ -394,7 +397,7 @@ export class OrdersService {
         }
         await this.stock.lockGroups(tx, lines);
         const number = await this.nextNumber(tx);
-        const expiresAt = new Date(Date.now() + input.reserveDays * DAY);
+        const expiresAt = new Date(Date.now() + input.reserveDays! * DAY);
         const { rows } = await tx.execute<{ id: string }>(sql`
           insert into orders (number, client_id, manager_id, urgent, note, reserve_days, idempotency_key, created_by)
           values (${number}, ${input.clientId}, ${ctx.user.id}, ${input.urgent}, ${input.note}, ${input.reserveDays}, ${input.idempotencyKey}, ${ctx.user.id})
@@ -484,6 +487,7 @@ export class OrdersService {
     const { rows: pre } = await this.pool.query(`select product_id, format_id from order_lines where order_id = $1 and state = 'open'`, [id]);
     const { rows: prevRows } = await this.pool.query(`select id, product_id, format_id, kind, base_price, max_discount, min_price, discount, needs_approval from order_lines where order_id = $1 and state = 'open'`, [id]);
     const prepared = await this.prepare(input.lines, new Map(prevRows.map((r) => [r.id, r])));
+    input = { ...input, reserveDays: input.reserveDays ?? (await this.settings.current()).reserveDaysDefault };
     await this.db.transaction(async (tx) => {
       const o = await this.lockOrder(tx, ctx, id);
       if (o.version !== input.version) throw orderConflict();
@@ -501,7 +505,7 @@ export class OrdersService {
         await tx.execute(sql`update order_lines set state = 'replaced' where id = ${l.id}`);
       }
       const { rows: pos } = await tx.execute<{ p: number }>(sql`select coalesce(max(position), 0) as p from order_lines where order_id = ${id}`);
-      const expiresAt = new Date(Date.now() + input.reserveDays * DAY);
+      const expiresAt = new Date(Date.now() + input.reserveDays! * DAY);
       const placed = await this.placeLines(tx, ctx, o, prepared, expiresAt, Number(pos[0]!.p) + 1, approved, ip);
       const approval: ApprovalState = placed.needsApproval ? 'pending' : placed.keptApproval ? 'approved' : 'none';
       const status: OrderStatus = !placed.needsApproval && !prepared.some(needsCut) ? 'ready' : 'placed';
@@ -650,29 +654,9 @@ export class OrdersService {
 
   // ---------- Факт после резки (Л-5, Л-6, docs/17) ----------
 
-  /** Порог по количеству листов (Л-6), параметр настроек. */
+  /** Порог по количеству листов (Л-6), параметр настроек (У9-17). */
   async sheetCountTolerance(tx?: Tx): Promise<number> {
-    const q = sql`select value from app_settings where key = 'sheet_count_tolerance'`;
-    const { rows } = tx ? await tx.execute<{ value: unknown }>(q) : await this.db.execute<{ value: unknown }>(q);
-    const v = Number(rows[0]?.value);
-    return Number.isSafeInteger(v) && v >= 0 ? v : DEFAULT_SHEET_COUNT_TOLERANCE;
-  }
-
-  async setSheetCountTolerance(ctx: AuthContext, value: number, ip: string | null): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const before = await this.sheetCountTolerance(tx);
-      await tx.execute(sql`
-        insert into app_settings (key, value, updated_at, updated_by) values ('sheet_count_tolerance', ${JSON.stringify(value)}::jsonb, now(), ${ctx.user.id})
-        on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by`);
-      await this.audit.write(tx, {
-        actorId: ctx.user.id,
-        action: 'settings.changed',
-        objectType: 'settings',
-        oldValues: { sheetCountTolerance: before },
-        newValues: { sheetCountTolerance: value },
-        ip,
-      });
-    });
+    return this.settings.sheetCountTolerance(tx);
   }
 
   private async factLine(tx: Tx, id: string, lineId: string): Promise<FactLine> {

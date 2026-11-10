@@ -59,6 +59,17 @@ export const PERMISSIONS = [
   // Журнал, резервные копии
   'journal.view',
   'backups.manage',
+  // Шаг 9 «Управление» (docs/18): настройки — владелец и ГМ (У9-17)
+  'settings.manage',
+  // Отчёты (У9-13): владелец и ГМ — все; бухгалтер — оплаты, долги, просрочка; менеджер — свои продажи, скидки, долги своих клиентов
+  'reports.all',
+  'reports.finance',
+  'reports.own',
+  // Напоминание WhatsApp (У9-15): ГМ и владелец — любым клиентам; менеджер — своим закреплённым
+  'reminders.any',
+  'reminders.own',
+  // Счета (У9-24): кассир и бухгалтер смотрят и печатают; оформляют — по правам на заказ
+  'invoices.view',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -80,6 +91,9 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'staff.manage',
     'journal.view',
     'backups.manage',
+    'settings.manage',
+    'reports.all',
+    'reminders.any',
   ],
   chief_manager: [
     'clients.all',
@@ -94,6 +108,9 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'receiving.enter',
     'stock_adjust.confirm',
     'staff.manage',
+    'settings.manage',
+    'reports.all',
+    'reminders.any',
   ],
   manager: [
     'clients.own',
@@ -102,8 +119,10 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'approvals.request',
     'sheets_weight.own',
     'refunds.request',
+    'reports.own',
+    'reminders.own',
   ],
-  cashier: ['stock.view', 'payments.cash', 'payments.card', 'refunds.payout'],
+  cashier: ['stock.view', 'payments.cash', 'payments.card', 'refunds.payout', 'invoices.view'],
   accountant: [
     'stock.view',
     'payments.bank',
@@ -112,6 +131,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'payments.cancel',
     'refunds.payout',
     'refunds.offset',
+    'reports.finance',
+    'invoices.view',
   ],
   warehouse: ['stock.view', 'receiving.confirm', 'issue.goods', 'stock_adjust.enter'],
   cutter: ['stock.view_for_roll_pick', 'cutting.work'],
@@ -122,9 +143,23 @@ export interface Actor {
   role: Role;
   /** Главный менеджер, уполномоченный владельцем управлять сотрудниками (В-22). */
   staffAdmin: boolean;
+  /**
+   * Временный заместитель заведующего складом (№22, У9-23): до этого момента у сотрудника есть права
+   * склада. Сервер заполняет поле только при действующем назначении.
+   */
+  deputyUntil?: string | null;
+}
+
+/** Права склада, которые получает временный заместитель заведующего складом (№22, R-162). */
+export const DEPUTY_PERMISSIONS: readonly Permission[] = ['stock.view', 'receiving.confirm', 'issue.goods', 'stock_adjust.enter'];
+
+/** Действует ли сейчас назначение временным заместителем. */
+export function isDeputy(actor: Actor, now = Date.now()): boolean {
+  return Boolean(actor.deputyUntil) && Date.parse(actor.deputyUntil!) > now;
 }
 
 export function hasPermission(actor: Actor, permission: Permission): boolean {
+  if (isDeputy(actor) && DEPUTY_PERMISSIONS.includes(permission)) return true;
   if (!ROLE_PERMISSIONS[actor.role].includes(permission)) return false;
   // В-22: сотрудников создаёт владелец или уполномоченный главный менеджер.
   if (permission === 'staff.manage' && actor.role === 'chief_manager') return actor.staffAdmin;
@@ -158,7 +193,7 @@ export const ASSIGNABLE_ROLES: readonly Role[] = [
 
 /**
  * Разделы программы (ТЗ 1.1, раздел 6) и права, любое из которых открывает раздел.
- * Готовы: «Мои дела», «Клиенты», «Каталог и цены», «Сотрудники», «Журнал» и профиль.
+ * «Сотрудники» и «Журнал» — разделы экрана «Управление» (Шаг 9).
  */
 export const SCREENS = {
   home: null,
@@ -168,8 +203,8 @@ export const SCREENS = {
   warehouse: ['receiving.enter', 'receiving.confirm', 'issue.goods', 'stock_adjust.enter', 'stock_adjust.confirm'],
   cutter: ['cutting.work'],
   payments: ['payments.cash', 'payments.bank', 'payments.card', 'payments.control', 'payments.cancel'],
-  staff: ['staff.manage'],
-  journal: ['journal.view'],
+  // Шаг 9: отчёты, долги, настройки, сотрудники, журнал, заместитель, копии (У9-13, У9-17, У9-23).
+  management: ['reports.all', 'reports.finance', 'reports.own', 'settings.manage', 'staff.manage', 'journal.view', 'delegation.assign', 'backups.manage'],
   profile: null,
 } as const satisfies Record<string, readonly Permission[] | null>;
 

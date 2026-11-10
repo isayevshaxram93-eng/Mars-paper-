@@ -44,6 +44,9 @@ import type {
   FinanceAttention,
   PaymentMethod,
   PaymentResult,
+  AppSettingsView,
+  PublicSettings,
+  DelegationView,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -277,6 +280,16 @@ export const api = {
   requestCorrection: (body: { unitId: string; newKg: string; reason: string; kind: CorrectionKind }) => call<{ id: string }>('POST', '/stock/corrections', body),
   decideCorrection: (id: string, confirm: boolean, note: string | null) =>
     call<void>('POST', `/stock/corrections/${id}/decide`, { confirm, note }),
+
+  // ---------- Шаг 9 «Управление» ----------
+  settings: (signal?: AbortSignal) => call<AppSettingsView>('GET', '/settings', undefined, signal),
+  saveSettings: (patch: Partial<Pick<AppSettingsView, 'company' | 'sheetCountTolerance' | 'reminderTemplates' | 'reserveDaysDefault' | 'paymentReminderDays'>>) =>
+    call<AppSettingsView>('PUT', '/settings', patch),
+  publicSettings: (signal?: AbortSignal) => call<PublicSettings>('GET', '/settings/public', undefined, signal),
+  delegations: (signal?: AbortSignal) => call<DelegationView[]>('GET', '/delegations', undefined, signal),
+  delegationCandidates: (signal?: AbortSignal) => call<Array<{ id: string; fullName: string; role: Role }>>('GET', '/delegations/candidates', undefined, signal),
+  assignDelegation: (body: { userId: string; startsAt: string; endsAt: string; note: string | null }) => call<{ id: string }>('POST', '/delegations', body),
+  revokeDelegation: (id: string, reason: string) => call<void>('POST', `/delegations/${id}/revoke`, { reason }),
 };
 
 export interface MassChangeBody {

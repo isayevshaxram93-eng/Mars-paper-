@@ -1,0 +1,51 @@
+/* Шаг 9 «Управление»: вкладки раздела, настройки, документы, отчёты (DESIGN.md). */
+.mg-tabs {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mg-tabs button {
+  white-space: nowrap;
+}
+.inp textarea {
+  width: 100%;
+  min-height: 72px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 10px 12px;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+.inp textarea:focus {
+  outline: none;
+  border-color: var(--action);
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.inp .pre {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-2);
+  pointer-events: none;
+}
+.inp .pre + input {
+  padding-left: 28px;
+}
+.deputy-list .item {
+  align-items: flex-start;
+}
+@media (max-width: 720px) {
+  .mg-tabs {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    margin: 0 -16px;
+    padding: 0 16px;
+  }
+}

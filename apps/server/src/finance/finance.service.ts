@@ -22,6 +22,7 @@ import { AppError, Errors } from '../common/errors';
 import type { Database } from '../db/client';
 import { DB, PG_POOL } from '../db/db.tokens';
 import type { Tx } from '../db/db.types';
+import { SettingsService } from '../settings/settings.service';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const DAY = 86_400_000;
@@ -82,6 +83,7 @@ export class FinanceService {
     @Inject(DB) private readonly db: Database,
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly audit: AuditService,
+    private readonly settings: SettingsService,
   ) {}
 
   /** Замок денег клиента до конца транзакции. */
@@ -646,7 +648,7 @@ export class FinanceService {
       const { rows } = await this.pool.query(`${this.REFUND_SELECT} where r.status = 'approved' order by r.decided_at`);
       out.refundsToPay = rows.map(this.refundView);
     }
-    // Сроки долгов: главный менеджер — просроченные всех; менеджер — свои за 3 дня, за 1 день, в день срока и после (№54).
+    // Сроки долгов: главный менеджер — просроченные всех; менеджер — свои за N дней (настройка), за 1 день, в день срока и после (№54, R-151).
     const own = !hasPermission(ctx.user, 'orders.all') && hasPermission(ctx.user, 'orders.own');
     if (decide || own) {
       const { rows } = await this.pool.query(
@@ -655,6 +657,8 @@ export class FinanceService {
           order by o.due_at limit 300`,
         own ? [ctx.user.id] : [],
       );
+      // Срок предупреждения менеджера — из настроек (У9-17), по умолчанию за 3 дня.
+      const soon = (await this.settings.current()).paymentReminderDays * DAY;
       const names = new Map<string, string>();
       const { rows: cn } = await this.pool.query(`select id, name from clients where id = any($1::uuid[])`, [[...new Set(rows.map((r) => r.client_id))]]);
       for (const c of cn) names.set(c.id, c.name);
@@ -664,7 +668,7 @@ export class FinanceService {
         if (debt <= 0) continue;
         const item = { orderId: r.id, number: r.number, clientName: names.get(r.client_id) ?? '', debt, dueAt: r.due_at!.toISOString() };
         if (r.due_at!.getTime() < now) out.overdue.push(item);
-        else if (own && r.due_at!.getTime() - now <= 3 * DAY) out.dueSoon.push(item);
+        else if (own && r.due_at!.getTime() - now <= soon) out.dueSoon.push(item);
       }
     }
     if (decide) {
