@@ -151,3 +151,16 @@
     justify-content: center;
   }
 }
+
+/* Отмена оплаты: что изменится (У9-9). */
+.warn-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 3px solid var(--bad);
+  margin-bottom: 8px;
+}
+.cp-list {
+  margin: 0;
+  padding-left: 18px;
+}

@@ -11,6 +11,7 @@ import { fmtKg } from '../stock/StockTab';
 import { Money, OrderFlags, StatusTrack, fmtSum, fmtWeight } from './parts';
 import { WaybillBadge, WaybillCard } from './WaybillCard';
 import { WaybillForm } from './WaybillForm';
+import { InvoiceForm, InvoiceList } from './Invoices';
 
 function useOrderAction<T>(id: string, fn: (v: T) => Promise<unknown>, after?: () => void) {
   const qc = useQueryClient();
@@ -297,6 +298,18 @@ function OrderMoneyBlock({ o }: { o: OrderView }) {
   );
 }
 
+/** Счета заказа (У9-24) — раздел появляется, когда счёт выставлен. */
+function OrderInvoices({ orderId }: { orderId: string }) {
+  const { t } = useTranslation();
+  const q = useQuery({ queryKey: ['invoices', orderId, ''], queryFn: ({ signal }) => api.invoices({ orderId }, signal) });
+  if (!q.data?.length) return null;
+  return (
+    <Sec title={t('mg.inv.list')}>
+      <InvoiceList orderId={orderId} />
+    </Sec>
+  );
+}
+
 /** История заказа словами (№84, У-3): кто, когда, что изменил. */
 function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>) => string): string {
   const d = e.data as Record<string, unknown>;
@@ -353,6 +366,10 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
       return d.byFact ? t('mg.ev.closed_fact', { reason: d.reason, before: s(d.totalBefore), total: s(d.total) }) : t('mg.ev.closed');
     case 'close_requested':
       return t('mg.ev.close_requested', { reason: d.reason });
+    case 'invoice_created':
+      return t('mg.ev.invoice_created', { n: d.invoice });
+    case 'payment_cancel_debt':
+      return t('mg.ev.payment_cancel_debt', { payment: d.payment, sum: s(d.amount) });
     case 'close_decided':
       return t(d.approve ? 'mg.ev.close_approved' : 'mg.ev.close_rejected');
     case 'cancelled':
@@ -375,6 +392,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
   const q = useQuery({ queryKey: ['order', id], queryFn: ({ signal }) => api.order(id, signal), refetchInterval: 30_000 });
   const [mode, setMode] = useState<'none' | 'cancel' | 'change' | 'reject' | 'approve' | 'close'>('none');
   const [wbForm, setWbForm] = useState(false);
+  const [invForm, setInvForm] = useState(false);
   const [wbOpen, setWbOpen] = useState<string | null>(null);
   const [closeNote, setCloseNote] = useState<string | null>(null);
   const close = () => setMode('none');
@@ -435,6 +453,12 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
             <button type="button" className="btn primary" onClick={() => setWbForm(true)}>
               <Icon name="file" />
               {t('mg.wb.new')}
+            </button>
+          )}
+          {o.can.invoice && !invForm && (
+            <button type="button" className="btn" onClick={() => setInvForm(true)}>
+              <Icon name="file" />
+              {t('mg.inv.new')}
             </button>
           )}
           {o.can.toWorkshop && (
@@ -513,7 +537,15 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
         </Sec>
       )}
 
+      {invForm && (
+        <Sec title={t('mg.inv.new')}>
+          <InvoiceForm order={o} onClose={() => setInvForm(false)} />
+        </Sec>
+      )}
+
       <OrderMoneyBlock o={o} />
+
+      <OrderInvoices orderId={o.id} />
 
       {o.closeRequest && (
         <Sec title={t('mg.close.title')}>

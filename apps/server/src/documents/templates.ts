@@ -245,3 +245,92 @@ export function correctionHtml(w: WaybillView, c: WaybillView['corrections'][num
     <div class="foot"><span>${t.stamp}</span><span>${t.made} · ${date(new Date(), true)}</span></div>`;
   return shell(opts.fontCss, `${t.correction} ${c.number}`, [body]);
 }
+
+const INV = {
+  ru: {
+    version: 'версия {v} от {d}',
+    order: 'Заказ',
+    cancelledOrder: 'заказ отменён',
+    gsm: 'г/м²',
+    cm: 'см',
+    paidNow: 'Оплачено на {d}',
+    leftNow: 'К оплате',
+    pay: 'Оплата по заказам на дату печати',
+    payNote: 'Оплата зачитывается в самые старые неоплаченные заказы клиента.',
+    invalid: 'Счёт отменён',
+  },
+  'uz-Latn': {
+    version: '{v}-versiya, {d}',
+    order: 'Buyurtma',
+    cancelledOrder: 'buyurtma bekor qilingan',
+    gsm: 'g/m²',
+    cm: 'sm',
+    paidNow: '{d} holatiga toʻlangan',
+    leftNow: 'Toʻlash kerak',
+    pay: 'Chop etilgan sanadagi buyurtmalar boʻyicha toʻlov',
+    payNote: 'Toʻlov mijozning eng eski toʻlanmagan buyurtmalariga hisoblanadi.',
+    invalid: 'Hisob bekor qilingan',
+  },
+} as const;
+
+/** Счёт на оплату (В-26, У9-2…У9-4): заказы клиента, версия документа, остаток к оплате на дату печати. */
+export function invoiceHtml(
+  v: import('@mars/shared').InvoiceView,
+  opts: { logo: string; fontCss: string; lang: DocLang; requisites: Requisites },
+): string {
+  const t = T[opts.lang];
+  const x = INV[opts.lang];
+  const unit = (u: string) => (u === 'sheets' ? t.sheets : u === 'packs' ? t.packs : t.rolls);
+  let i = 0;
+  const body = v.content.orders
+    .map((o) => {
+      const head = `<tr><td colspan="7"><b>${x.order} ${esc(o.number)}</b>${o.cancelled ? ` — ${x.cancelledOrder}` : ''}</td></tr>`;
+      const rows = o.lines
+        .map(
+          (l) => `<tr>
+          <td class="n">${++i}</td>
+          <td>${esc(l.name)}${l.densityGsm ? ` ${l.densityGsm} ${x.gsm}` : ''}</td>
+          <td>${esc(l.format)} ${x.cm}${l.sheet ? `; ${esc(l.sheet)}` : ''}</td>
+          <td class="n">${sum(l.qty)} ${unit(l.qtyUnit)}</td>
+          <td class="n">${kg(l.weightKg)}</td>
+          <td class="n">${sum(l.price)}<small>${l.priceUnit === 'pack' ? t.perPack : t.perKg}</small></td>
+          <td class="n">${sum(l.sum)}</td></tr>`,
+        )
+        .join('');
+      return head + rows;
+    })
+    .join('');
+  const pay = v.money
+    .map((m) => `<tr><td>${esc(m.number)}</td><td class="n">${sum(m.total)}</td><td class="n">${sum(m.paid)}</td><td class="n">${sum(m.left)}</td></tr>`)
+    .join('');
+  const now = date(new Date());
+  const page = `
+    ${header(opts.logo, opts.requisites, t)}
+    <h1>${t.invoice} ${t.no} ${esc(v.number)} ${t.from} ${date(v.createdAt)}</h1>
+    <p class="sub"><span>${v.version > 1 ? esc(x.version.replace('{v}', String(v.version)).replace('{d}', date(v.versions.find((y) => y.version === v.version)?.createdAt ?? v.createdAt))) : ''}</span>${v.status === 'cancelled' ? `<span class="mark">${x.invalid}</span>` : ''}</p>
+    <div class="parties">
+      <div><span class="lbl">${t.supplier}</span>${esc(opts.requisites.name || '—')}</div>
+      <div><span class="lbl">${t.client}</span>${esc(v.clientName)}</div>
+    </div>
+    <table>
+      <thead><tr><th class="n">№</th><th>${t.item}</th><th>${t.size}</th><th class="n">${t.qty}</th><th class="n">${t.weight}</th><th class="n">${t.price}</th><th class="n">${t.sum}</th></tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr><td></td><td colspan="5">${t.total}</td><td class="n">${sum(v.content.total)}</td></tr></tfoot>
+    </table>
+    <div class="box">
+      <span class="lbl">${x.pay}</span>
+      <table>
+        <thead><tr><th>${x.order}</th><th class="n">${t.sum}</th><th class="n">${esc(x.paidNow.replace('{d}', now))}</th><th class="n">${x.leftNow}</th></tr></thead>
+        <tbody>${pay}</tbody>
+        <tfoot><tr><td>${t.total}</td><td class="n">${sum(v.money.reduce((s, m) => s + m.total, 0))}</td><td class="n">${sum(v.money.reduce((s, m) => s + m.paid, 0))}</td><td class="n">${sum(v.left)}</td></tr></tfoot>
+      </table>
+      <span class="lbl">${x.payNote}</span>
+    </div>
+    <div class="signs">
+      <div class="sign"><b>${esc(v.createdBy ?? '')}</b>${t.manager}, ${t.sign}</div>
+      <div class="sign"></div>
+      <div class="sign">${t.stamp}</div>
+    </div>
+    <div class="foot"><span></span><span>${t.made} · ${date(new Date(), true)}</span></div>`;
+  return shell(opts.fontCss, `${t.invoice} ${v.number}`, [page]);
+}

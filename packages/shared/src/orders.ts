@@ -278,6 +278,8 @@ export interface OrderView {
     extend: boolean;
     /** Оформить накладную (У9-5, У9-21). */
     waybill: boolean;
+    /** Выставить счёт (У9-2, У9-24). */
+    invoice: boolean;
     /** «Закрыть по факту» (У9-22, У9-26): сразу или запросом главному менеджеру. */
     closeByFact: boolean;
     closeNeedsApproval: boolean;

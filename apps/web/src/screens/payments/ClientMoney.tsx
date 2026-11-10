@@ -7,6 +7,7 @@ import { formatDateTime } from '../../i18n';
 import { Icon } from '../../icons';
 import { ErrorNote } from '../../ui';
 import { Money, fmtSum, newKey } from '../orders/parts';
+import { InvoiceList } from '../orders/Invoices';
 
 /** Сумма в сумах: только цифры, пробелы между разрядами допустимы. */
 export function parseSum(v: string): number | null {
@@ -259,6 +260,33 @@ function RefundForm({ f, onDone }: { f: ClientFinance; onDone: () => void }) {
   );
 }
 
+/** Что изменит отмена оплаты (У9-9): все затронутые заказы и суммы — до подтверждения. */
+function CancelPreviewBox({ id }: { id: string }) {
+  const { t } = useTranslation();
+  const q = useQuery({ queryKey: ['cancelPreview', id], queryFn: ({ signal }) => api.cancelPreview(id, signal), staleTime: 0 });
+  if (!q.data) return <ErrorNote error={q.error} />;
+  const p = q.data;
+  return (
+    <div className="note warn-box" role="status">
+      <b>{t('mg.cp.title', { number: p.number, sum: fmtSum(p.amount) })}</b>
+      {p.orders.length === 0 ? (
+        <span>{t('mg.cp.none')}</span>
+      ) : (
+        <ul className="cp-list">
+          {p.orders.map((o) => (
+            <li key={o.orderId} className={o.closed ? 'err-text' : undefined}>
+              {t('mg.cp.line', { number: o.number, before: fmtSum(o.before), after: fmtSum(o.after) })}
+              {o.closed && ` — ${t('mg.cp.closed')}`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {p.advanceBefore !== p.advanceAfter && <span>{t('mg.cp.advance', { before: fmtSum(p.advanceBefore), after: fmtSum(p.advanceAfter) })}</span>}
+      <span className="cl">{t('mg.cp.rule')}</span>
+    </div>
+  );
+}
+
 /**
  * Деньги клиента одним взглядом: сколько должен, сколько оплатил, сколько осталось, есть ли аванс,
  * можно ли выдавать. Ниже — приём оплаты, заказы, история оплат и возвраты.
@@ -359,6 +387,7 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
             )}
             {cancelId === p.id && (
               <div className="item-full">
+                <CancelPreviewBox id={p.id} />
                 <ReasonInline label={t('fin.cancelReason')} action={t('fin.cancel')} pending={cancel.isPending} onSubmit={(reason) => cancel.mutate({ id: p.id, reason })} onClose={() => setCancelId(null)} />
                 <ErrorNote error={cancel.error} />
               </div>
@@ -366,6 +395,9 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
           </li>
         ))}
       </ul>
+
+      <h3 className="list-h">{t('mg.inv.list')}</h3>
+      <InvoiceList clientId={clientId} />
 
       <h3 className="list-h">{t('fin.refunds')}</h3>
       {f.can.requestRefund && f.advance > 0 && !refund && (

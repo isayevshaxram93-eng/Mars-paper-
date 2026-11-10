@@ -1473,6 +1473,7 @@ export class OrdersService {
         decide: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide'),
         issue: hasPermission(ctx.user, 'issue.goods') && (status === 'ready' || status === 'partially_issued'),
         extend: hasPermission(ctx.user, 'approvals.decide') && reserveUntil !== null,
+        invoice: mine && status !== 'cancelled',
         waybill:
           mine &&
           (status === 'ready' || status === 'partially_issued') &&

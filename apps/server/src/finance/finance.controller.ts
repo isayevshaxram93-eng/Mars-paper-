@@ -65,6 +65,13 @@ export class FinanceController {
     return this.finance.day(ctx, d);
   }
 
+  /** Что сделает отмена: все затронутые заказы и суммы — до подтверждения (У9-9). */
+  @Get('payments/:id/cancel-preview')
+  @RequirePermission('payments.cancel')
+  cancelPreview(@CurrentAuth() ctx: AuthContext, @Param('id') id: string) {
+    return this.finance.cancelPreview(ctx, id);
+  }
+
   @Post('payments/:id/cancel')
   @RequirePermission('payments.cancel')
   @HttpCode(204)

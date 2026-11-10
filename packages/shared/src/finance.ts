@@ -133,6 +133,8 @@ export interface FinanceAttention {
   overdue: Array<{ orderId: string; number: string; clientName: string; debt: number; dueAt: string }>;
   dueSoon: Array<{ orderId: string; number: string; clientName: string; debt: number; dueAt: string }>;
   receivedToday: { count: number; total: number };
+  /** Отмена оплаты вернула долг по закрытому заказу (У9-9): ГМ и ответственному менеджеру. */
+  restored: Array<{ orderId: string; number: string; clientName: string; amount: number; payment: string; at: string }>;
 }
 
 /** Какими способами сотрудник принимает оплату (№19, Ф8-6). */

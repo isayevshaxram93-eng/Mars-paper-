@@ -5,6 +5,7 @@ import {
   type ClientFinanceOrder,
   type ClientMoneyRow,
   type CreditState,
+  type CancelPreview,
   type DayPayments,
   type FinanceAttention,
   type OrderMoney,
@@ -23,6 +24,7 @@ import type { Database } from '../db/client';
 import { DB, PG_POOL } from '../db/db.tokens';
 import type { Tx } from '../db/db.types';
 import { SettingsService } from '../settings/settings.service';
+import { refreshInvoices } from '../documents/invoice-content';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const DAY = 86_400_000;
@@ -151,10 +153,14 @@ export class FinanceService {
     return applied;
   }
 
-  /** Сведение по заказу: клиент берётся из заказа. */
+  /**
+   * Сведение по заказу: клиент берётся из заказа. Сумма заказа могла измениться — действующие счета
+   * с этим заказом получают новую версию под тем же номером (У9-4).
+   */
   async settleOrder(tx: Tx, actorId: string | null, orderId: string, reason: string): Promise<void> {
     const { rows } = await tx.execute<{ client_id: string }>(sql`select client_id from orders where id = ${orderId}`);
     if (rows[0]) await this.settle(tx, actorId, rows[0].client_id, reason);
+    await refreshInvoices(tx, orderId, actorId, reason);
   }
 
   // ---------- Деньги заказа и лимит ----------
@@ -384,9 +390,20 @@ export class FinanceService {
       await this.lockClient(tx, p0[0].client_id);
       const { rows } = await tx.execute<{ number: string; status: string; amount: string }>(sql`select number, status, amount from payments where id = ${id} for update`);
       if (rows[0]!.status !== 'posted') throw conflict('Оплата уже отменена');
+      const before = await this.clientRows(tx, p0[0].client_id);
       await tx.execute(sql`
         update payments set status = 'cancelled', cancelled_at = now(), cancelled_by = ${ctx.user.id}, cancel_reason = ${reason} where id = ${id}`);
       await this.settle(tx, ctx.user.id, p0[0].client_id, `Отмена оплаты ${rows[0]!.number}`);
+      // Закрытый заказ остаётся «Закрыт», долг восстанавливается; ГМ и менеджер видят это в «Моих делах» (У9-9).
+      const after = await this.clientRows(tx, p0[0].client_id);
+      for (const o of after) {
+        const was = before.find((x) => x.id === o.id)!;
+        if (o.status === 'closed' && o.paid < was.paid) {
+          await tx.execute(sql`
+            insert into order_events (order_id, by_id, type, data)
+            values (${o.id}, ${ctx.user.id}, 'payment_cancel_debt', ${JSON.stringify({ payment: rows[0]!.number, amount: was.paid - o.paid, reason })}::jsonb)`);
+        }
+      }
       await this.audit.write(tx, {
         actorId: ctx.user.id,
         action: 'finance.payment_cancelled',
@@ -397,6 +414,46 @@ export class FinanceService {
         ip,
       });
     });
+  }
+
+  /**
+   * Что сделает отмена оплаты (У9-9): та же отмена выполняется в транзакции, которая затем
+   * откатывается — бухгалтер видит точный результат до подтверждения.
+   */
+  async cancelPreview(ctx: AuthContext, id: string): Promise<CancelPreview> {
+    if (!UUID.test(id)) throw Errors.notFound();
+    const { rows: p0 } = await this.pool.query(`select client_id from payments where id = $1`, [id]);
+    if (!p0[0]) throw Errors.notFound();
+    const ROLLBACK = new Error('preview');
+    let out: CancelPreview | null = null;
+    try {
+      await this.db.transaction(async (tx) => {
+        await this.lockClient(tx, p0[0].client_id);
+        const { rows } = await tx.execute<{ number: string; status: string; amount: string }>(sql`select number, status, amount from payments where id = ${id} for update`);
+        if (rows[0]!.status !== 'posted') throw conflict('Оплата уже отменена');
+        const before = await this.clientRows(tx, p0[0].client_id);
+        const advanceBefore = await this.available(tx, p0[0].client_id);
+        await tx.execute(sql`update payments set status = 'cancelled', cancelled_at = now(), cancelled_by = ${ctx.user.id}, cancel_reason = 'preview' where id = ${id}`);
+        await this.settle(tx, null, p0[0].client_id, 'preview');
+        const after = await this.clientRows(tx, p0[0].client_id);
+        out = {
+          number: rows[0]!.number,
+          amount: n(rows[0]!.amount),
+          advanceBefore,
+          advanceAfter: await this.available(tx, p0[0].client_id),
+          orders: after
+            .filter((o) => o.paid < before.find((x) => x.id === o.id)!.paid)
+            .map((o) => {
+              const was = before.find((x) => x.id === o.id)!;
+              return { orderId: o.id, number: o.number, status: o.status, closed: o.status === 'closed', before: Math.max(0, was.due - was.paid), after: Math.max(0, o.due - o.paid) };
+            }),
+        };
+        throw ROLLBACK;
+      });
+    } catch (err) {
+      if (err !== ROLLBACK) throw err;
+    }
+    return out!;
   }
 
   async advanceOf(clientId: string): Promise<number> {
@@ -629,7 +686,7 @@ export class FinanceService {
 
   /** «Мои дела» по деньгам (№19, №53, №54, R-145, R-151). */
   async attention(ctx: AuthContext): Promise<FinanceAttention> {
-    const out: FinanceAttention = { creditRequests: [], refundRequests: [], refundsToPay: [], overdue: [], dueSoon: [], receivedToday: { count: 0, total: 0 } };
+    const out: FinanceAttention = { creditRequests: [], refundRequests: [], refundsToPay: [], overdue: [], dueSoon: [], receivedToday: { count: 0, total: 0 }, restored: [] };
     const decide = hasPermission(ctx.user, 'approvals.decide');
     const now = Date.now();
     if (decide) {
@@ -684,6 +741,17 @@ export class FinanceService {
         if (r.due_at!.getTime() < now) out.overdue.push(item);
         else if (own && r.due_at!.getTime() - now <= soon) out.dueSoon.push(item);
       }
+    }
+    // Отмена оплаты вернула долг по закрытому заказу (У9-9): ГМ — все, менеджер — свои; за 14 дней.
+    if (decide || own) {
+      const { rows } = await this.pool.query(
+        `select e.order_id, e.at, e.data, o.number, c.name as client from order_events e join orders o on o.id = e.order_id join clients c on c.id = o.client_id
+          where e.type = 'payment_cancel_debt' and e.at > now() - interval '14 days'
+            ${own ? 'and (o.manager_id = $1 or c.responsible_manager_id = $1)' : ''}
+          order by e.at desc limit 50`,
+        own ? [ctx.user.id] : [],
+      );
+      out.restored = rows.map((r) => ({ orderId: r.order_id, number: r.number, clientName: r.client, amount: n(r.data.amount), payment: r.data.payment, at: r.at.toISOString() }));
     }
     if (decide) {
       const { rows } = await this.pool.query(

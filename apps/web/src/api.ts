@@ -52,6 +52,10 @@ import type {
   WaybillCreated,
   WaybillRow,
   WaybillView,
+  InvoiceRow,
+  InvoiceView,
+  InvoiceCreated,
+  CancelPreview,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -310,6 +314,14 @@ export const api = {
   decideWaybillCorrection: (cid: string, approve: boolean, note: string | null) => call<void>('POST', `/waybills/corrections/${cid}/decide`, { approve, note }),
   closeOrder: (id: string, reason: string) => call<{ state: 'closed' | 'requested' }>('POST', `/orders/${id}/close`, { reason }),
   decideClose: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/close/decide`, { approve, note }),
+  invoices: (params: { clientId?: string; orderId?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ ...(params.clientId ? { clientId: params.clientId } : {}), ...(params.orderId ? { orderId: params.orderId } : {}) });
+    return call<InvoiceRow[]>('GET', `/invoices?${qs}`, undefined, signal);
+  },
+  invoice: (id: string, version?: number, signal?: AbortSignal) => call<InvoiceView>('GET', `/invoices/${id}${version ? `?version=${version}` : ''}`, undefined, signal),
+  createInvoice: (orderIds: string[], idempotencyKey: string) => call<InvoiceCreated>('POST', '/invoices', { orderIds, idempotencyKey }),
+  cancelInvoice: (id: string, reason: string) => call<void>('POST', `/invoices/${id}/cancel`, { reason }),
+  cancelPreview: (id: string, signal?: AbortSignal) => call<CancelPreview>('GET', `/finance/payments/${id}/cancel-preview`, undefined, signal),
 };
 
 /** Адрес PDF документа: открывается в новой вкладке для печати (У9-1). */

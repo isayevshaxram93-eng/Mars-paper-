@@ -174,3 +174,70 @@ export interface DocsAttention {
   corrections: Array<{ id: string; waybillId: string; number: string; clientName: string; reason: string; at: string }>;
   toIssue: number;
 }
+
+// ---------- Счета на оплату (У9-2…У9-4, У9-24) ----------
+
+export interface InvoiceLine {
+  /** Производитель и вид (марки не переводятся). */
+  name: string;
+  densityGsm: number | null;
+  /** «62» или «70×100»; лист на резку — «62×100». */
+  format: string;
+  sheet: string | null;
+  qty: number;
+  qtyUnit: 'sheets' | 'packs' | 'rolls';
+  weightKg: string | null;
+  priceUnit: string;
+  price: number;
+  sum: number;
+}
+
+export interface InvoiceContent {
+  orders: Array<{ id: string; number: string; cancelled: boolean; total: number; lines: InvoiceLine[] }>;
+  total: number;
+}
+
+export interface InvoiceView {
+  id: string;
+  number: string;
+  status: 'active' | 'cancelled';
+  clientId: string;
+  clientName: string;
+  version: number;
+  createdAt: string;
+  createdBy: string | null;
+  cancelReason: string | null;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+  content: InvoiceContent;
+  /** Деньги по каждому заказу сейчас: оплачено и остаток к оплате (У9-24). */
+  money: Array<{ orderId: string; number: string; total: number; paid: number; left: number }>;
+  left: number;
+  versions: Array<{ version: number; createdAt: string; reason: string; total: number }>;
+  can: { cancel: boolean };
+}
+
+export interface InvoiceRow {
+  id: string;
+  number: string;
+  status: 'active' | 'cancelled';
+  clientName: string;
+  orders: string[];
+  total: number;
+  version: number;
+  createdAt: string;
+}
+
+export interface InvoiceCreated {
+  id: string;
+  number: string;
+}
+
+/** Отмена оплаты: какие заказы получат долг или «осталось оплатить» (У9-9). */
+export interface CancelPreview {
+  number: string;
+  amount: number;
+  orders: Array<{ orderId: string; number: string; status: string; closed: boolean; before: number; after: number }>;
+  advanceBefore: number;
+  advanceAfter: number;
+}
