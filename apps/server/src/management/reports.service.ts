@@ -136,6 +136,13 @@ export class ReportsService {
     return ` and ${col} >= ($${args.length - 1}::date)::timestamp at time zone ${tz} and ${col} < ($${args.length}::date + 1)::timestamp at time zone ${tz}`;
   }
 
+  /** Отбор по клиенту для всех таблиц отчёта — итоги совпадают с отбором на экране. */
+  private client(f: ReportFilters, args: unknown[], colName: string): string {
+    if (!f.clientId || !UUID.test(f.clientId)) return '';
+    args.push(f.clientId);
+    return ` and ${colName} = $${args.length}`;
+  }
+
   private async managers(own: boolean) {
     if (own) return [];
     const { rows } = await this.pool.query(`select id, full_name from users where role in ('manager', 'chief_manager') order by full_name`);
@@ -321,14 +328,14 @@ export class ReportsService {
     const { rows: cancelled } = await this.pool.query(
       `select p.number, p.cancelled_at, p.amount, p.method, p.cancel_reason, c.name as client, u.full_name as who
          from payments p join clients c on c.id = p.client_id left join users u on u.id = p.cancelled_by
-        where p.status = 'cancelled' ${this.period(f, a2, 'p.cancelled_at')} order by p.cancelled_at`,
+        where p.status = 'cancelled' ${this.period(f, a2, 'p.cancelled_at')} ${this.client(f, a2, 'p.client_id')} order by p.cancelled_at`,
       a2,
     );
     const a3: unknown[] = [];
     const { rows: refunds } = await this.pool.query(
       `select r.number, r.paid_at, r.amount, r.method, c.name as client, u.full_name as who
          from refunds r join clients c on c.id = r.client_id left join users u on u.id = r.paid_by
-        where r.status = 'paid' ${this.period(f, a3, 'r.paid_at')} order by r.paid_at`,
+        where r.status = 'paid' ${this.period(f, a3, 'r.paid_at')} ${this.client(f, a3, 'r.client_id')} order by r.paid_at`,
       a3,
     );
     const posted = rows.filter((r) => r.status === 'posted');
