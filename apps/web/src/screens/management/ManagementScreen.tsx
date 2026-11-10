@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon } from '../../icons';
 import { JournalScreen } from '../Journal';
 import { StaffScreen, type StaffPanel } from '../Staff';
+import { BackupsTab } from './BackupsTab';
 import { DebtsTab } from './DebtsTab';
 import { DeputyTab } from './DeputyTab';
 import { ReportsTab } from './ReportsTab';
@@ -22,8 +23,8 @@ const NEED: Record<MgTab, Permission[]> = {
   deputy: ['delegation.assign'],
   backups: ['backups.manage'],
 };
-/** Вкладки, которые уже работают; остальные появятся в следующих блоках Шага 9. */
-const READY: MgTab[] = ['reports', 'debts', 'settings', 'staff', 'journal', 'deputy'];
+/** Все вкладки Шага 9 работают. */
+const READY: MgTab[] = [...MG_TABS];
 
 export const mgTabs = (me: Me) => MG_TABS.filter((x) => READY.includes(x) && NEED[x].some((p) => hasPermission(me, p)));
 
@@ -70,6 +71,7 @@ export function ManagementScreen({ me, staffPanel, setStaffPanel }: { me: Me; st
       {tab === 'staff' && <StaffScreen me={me} panel={staffPanel} setPanel={setStaffPanel} />}
       {tab === 'journal' && <JournalScreen />}
       {tab === 'deputy' && <DeputyTab />}
+      {tab === 'backups' && <BackupsTab />}
       {tabs.length === 0 && (
         <p className="note info">
           <Icon name="info" />

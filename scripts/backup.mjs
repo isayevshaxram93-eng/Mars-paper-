@@ -24,10 +24,12 @@ export async function backup({ db, dir, keep } = {}) {
   const database = db ?? env.DB_NAME;
   const rawDir = dir ?? env.BACKUP_DIR ?? '.data/backups';
   const outDir = isAbsolute(rawDir) ? rawDir : resolve(ROOT, rawDir);
-  const keepN = Number(keep ?? env.BACKUP_KEEP ?? 28);
+  // Политика хранения (Шаг 9): без заданного правила старые копии не удаляются.
+  const keepN = keep === undefined || keep === null ? 0 : Number(keep);
   mkdirSync(outDir, { recursive: true });
 
-  const name = `${database}_${stamp()}.dump`;
+  // Миллисекунды в имени: две копии в одну секунду (автоматическая и ручная) не перезапишут друг друга.
+  const name = `${database}_${stamp()}-${String(Date.now() % 1000).padStart(3, '0')}.dump`;
   const final = join(outDir, name);
   const tmp = `${final}.part`;
   try {
@@ -47,8 +49,8 @@ export async function backup({ db, dir, keep } = {}) {
   const hash = await sha256(final);
   writeFileSync(`${final}.sha256`, `${hash}  ${name}\n`);
 
-  // Храним только последние keepN копий этой базы.
-  const mine = readdirSync(outDir)
+  // Храним только последние keepN копий этой базы — только если правило задано (keepN > 0).
+  const mine = (keepN > 0 ? readdirSync(outDir) : [])
     .filter((f) => f.startsWith(`${database}_`) && f.endsWith('.dump'))
     .sort()
     .reverse();
@@ -61,10 +63,13 @@ export async function backup({ db, dir, keep } = {}) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const i = process.argv.indexOf('--db');
-  const db = i > 0 ? process.argv[i + 1] : undefined;
-  backup({ db })
-    .then((r) => console.log(`Копия создана: ${r.file} (${(r.bytes / 1024).toFixed(1)} КБ)\nSHA-256: ${r.sha256}`))
+  const arg = (name) => {
+    const i = process.argv.indexOf(name);
+    return i > 0 ? process.argv[i + 1] : undefined;
+  };
+  const json = process.argv.includes('--json');
+  backup({ db: arg('--db'), dir: arg('--dir'), keep: arg('--keep') })
+    .then((r) => console.log(json ? JSON.stringify(r) : `Копия создана: ${r.file} (${(r.bytes / 1024).toFixed(1)} КБ)\nSHA-256: ${r.sha256}`))
     .catch((err) => {
       console.error(`Копия НЕ создана: ${err.message}`);
       process.exit(1);

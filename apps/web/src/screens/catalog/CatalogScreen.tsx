@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, api } from '../../api';
 import { formatDateTime } from '../../i18n';
 import { Icon } from '../../icons';
+import { PriceListButtons } from '../management/PriceList';
 import { ErrorNote, Field } from '../../ui';
 import { MassChange } from './MassChange';
 import { StockTab, Legend } from '../stock/StockTab';
@@ -668,10 +669,7 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
                 {t('catalog.massChange')}
               </button>
             )}
-            <a className="btn" href="/api/catalog/price-list.csv" download>
-              <Icon name="file" />
-              {t('catalog.excel')}
-            </a>
+            <PriceListButtons />
             <button type="button" className="btn hide-m" onClick={() => window.print()}>
               {t('catalog.print')}
             </button>

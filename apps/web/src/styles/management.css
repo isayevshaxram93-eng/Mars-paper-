@@ -307,3 +307,11 @@
     font-weight: 600;
   }
 }
+
+/* Прайс-лист: вариант и формат. */
+.pl-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

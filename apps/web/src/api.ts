@@ -61,6 +61,8 @@ import type {
   DebtorRow,
   ReminderDraft,
   ReminderView,
+  BackupView,
+  BackupsOverview,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -335,6 +337,10 @@ export const api = {
   reminderDraft: (clientId: string, signal?: AbortSignal) => call<ReminderDraft>('GET', `/reminders/draft?clientId=${clientId}`, undefined, signal),
   openReminder: (body: { clientId: string; contactId: string | null; locale: 'ru' | 'uz'; text: string }) => call<{ url: string; id: number }>('POST', '/reminders', body),
   reminders: (clientId: string, signal?: AbortSignal) => call<ReminderView[]>('GET', `/reminders?clientId=${clientId}`, undefined, signal),
+  backups: (signal?: AbortSignal) => call<BackupsOverview>('GET', '/backups', undefined, signal),
+  makeBackup: () => call<BackupView>('POST', '/backups'),
+  verifyBackup: (id: string) => call<BackupView>('POST', `/backups/${id}/verify`),
+  backupSettings: (body: { mirrorDir: string; keep: number }) => call<BackupsOverview>('PUT', '/backups/settings', body),
 };
 
 /** Адрес PDF документа: открывается в новой вкладке для печати (У9-1). */

@@ -327,3 +327,36 @@ export interface ReminderView {
   debt: number;
   status: 'opened';
 }
+
+// ---------- Резервные копии (№40, У9-23) ----------
+
+export interface BackupView {
+  id: string;
+  kind: 'auto' | 'manual';
+  status: 'running' | 'ok' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+  by: string | null;
+  file: string | null;
+  bytes: number | null;
+  sha256: string | null;
+  error: string | null;
+  mirrorStatus: 'none' | 'ok' | 'failed';
+  mirrorPath: string | null;
+  mirrorError: string | null;
+  verifyStatus: 'none' | 'running' | 'ok' | 'failed';
+  verifiedAt: string | null;
+  verifyError: string | null;
+}
+
+export interface BackupsOverview {
+  items: BackupView[];
+  dir: string;
+  everyHours: number;
+  nextAt: string | null;
+  /** Вторая копия на другом диске или сервере (папка, в т. ч. сетевая \сервер\папка). */
+  mirrorDir: string;
+  /** Сколько последних копий хранить; 0 — хранить все (правило не задано). */
+  keep: number;
+  updatedBy: string | null;
+}

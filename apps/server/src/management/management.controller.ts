@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
 import type { ReportFilters } from '@mars/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -8,6 +8,8 @@ import { PdfService } from '../documents/pdf.service';
 import { reportHtml } from '../documents/templates';
 import { SettingsService } from '../settings/settings.service';
 import { RemindersService } from './reminders.service';
+import { BackupsService } from './backups.service';
+import { PriceListService } from './pricelist.service';
 import { reportXlsx } from './report-export';
 import { ReportsService, todayTashkent } from './reports.service';
 import { DelegationService } from './delegation.service';
@@ -146,5 +148,65 @@ export class RemindersController {
   @Get()
   history(@CurrentAuth() ctx: AuthContext, @Query() q: unknown) {
     return this.reminders.history(ctx, parseBody(DraftQuery, q).clientId);
+  }
+}
+
+const BackupSettings = z.object({ mirrorDir: z.string().trim().max(400).default(''), keep: z.number().int().min(0).max(1000).default(0) });
+
+/** Резервные копии (№40, У9-23) — только владелец (ТЗ 1.1, раздел 8). */
+@Controller('backups')
+@RequirePermission('backups.manage')
+export class BackupsController {
+  constructor(private readonly backups: BackupsService) {}
+
+  @Get()
+  overview() {
+    return this.backups.overview();
+  }
+
+  @Post()
+  create(@CurrentAuth() ctx: AuthContext, @ClientIp() ip: string | null) {
+    return this.backups.run(ctx, 'manual', ip);
+  }
+
+  @Post(':id/verify')
+  verify(@CurrentAuth() ctx: AuthContext, @Param('id') id: string) {
+    return this.backups.verify(id, ctx);
+  }
+
+  @Put('settings')
+  settings(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
+    return this.backups.saveSettings(ctx, parseBody(BackupSettings, body), ip);
+  }
+}
+
+const PriceQuery = z.object({ mode: z.enum(['prices', 'stock', 'units']).default('prices'), format: z.enum(['xlsx', 'pdf']).default('xlsx') });
+
+/** Прайс-лист Excel и PDF (№95–97, R-171, R-172): всем, кто видит «Наличие»; без себестоимости. */
+@Controller('price-list')
+@RequirePermission('stock.view')
+export class PriceListController {
+  constructor(
+    private readonly prices: PriceListService,
+    private readonly printer: PdfService,
+    private readonly settings: SettingsService,
+  ) {}
+
+  @Get()
+  async file(@CurrentAuth() ctx: AuthContext, @Query() q: unknown, @Res() res: Response, @ClientIp() ip: string | null) {
+    const b = parseBody(PriceQuery, q);
+    const view = await this.prices.build(ctx, b.mode, ctx.user.locale);
+    await this.prices.logExport(ctx, b.mode, b.format, ip);
+    const name = `mars-paper-price-list-${b.mode}.${b.format}`;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    if (b.format === 'xlsx') {
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.send(reportXlsx(view));
+      return;
+    }
+    const html = reportHtml(view, { logo: this.printer.logo(), fontCss: this.printer.fontCss(), lang: ctx.user.locale, requisites: await this.settings.company() });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.send(await this.printer.render(html));
   }
 }
