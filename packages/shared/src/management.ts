@@ -60,3 +60,117 @@ export interface DelegationView {
   revokeReason: string | null;
   state: 'planned' | 'active' | 'ended' | 'revoked';
 }
+
+// ---------- Накладные (У9-5…У9-7, У9-18…У9-21) ----------
+
+export type WaybillStatus = 'draft' | 'returned' | 'issued' | 'cancelled';
+export const RETURN_KINDS = ['no_goods', 'damaged', 'wrong_goods', 'other'] as const;
+export type ReturnKind = (typeof RETURN_KINDS)[number];
+
+export interface WaybillLineView {
+  lineId: string;
+  orderId: string;
+  orderNumber: string;
+  position: number;
+  label: string;
+  format: string;
+  units: Array<{ number: string; weightKg: string }>;
+  weightKg: string | null;
+  sheets: number | null;
+  packs: number | null;
+  priceUnit: string;
+  price: number;
+  sum: number;
+}
+
+export interface WaybillDriver {
+  name: string;
+  phone: string;
+  plate: string;
+}
+
+export interface WaybillCorrectionView {
+  id: string;
+  number: string;
+  status: 'pending' | 'approved' | 'rejected';
+  oldValues: WaybillDriver & { note: string | null };
+  newValues: WaybillDriver & { note: string | null };
+  reason: string;
+  createdBy: string | null;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
+export interface WaybillView {
+  id: string;
+  number: string;
+  status: WaybillStatus;
+  clientId: string;
+  clientName: string;
+  /** Данные водителя с учётом подтверждённых корректировок (У9-7). */
+  driver: WaybillDriver;
+  /** Как напечатано в исходной накладной. */
+  originalDriver: WaybillDriver;
+  note: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  createdById: string;
+  issuedAt: string | null;
+  issuedBy: string | null;
+  signedCopy: boolean;
+  returnedKind: ReturnKind | null;
+  returnedNote: string | null;
+  returnedBy: string | null;
+  returnedAt: string | null;
+  cancelReason: string | null;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+  /** Последняя неудачная попытка «Выдано»: какие заказы и почему (У9-18). */
+  blocked: { at: string; orders: Array<{ orderNumber: string; notPaid: number }> } | null;
+  orders: Array<{ id: string; number: string; managerName: string | null }>;
+  lines: WaybillLineView[];
+  total: number;
+  totalKg: string;
+  corrections: WaybillCorrectionView[];
+  can: {
+    issue: boolean;
+    giveBack: boolean;
+    cancel: boolean;
+    correct: boolean;
+    decideCorrection: boolean;
+  };
+}
+
+export interface WaybillRow {
+  id: string;
+  number: string;
+  status: WaybillStatus;
+  clientName: string;
+  orders: string[];
+  createdAt: string;
+  createdBy: string | null;
+  issuedAt: string | null;
+  driverName: string;
+  driverPlate: string;
+  totalKg: string;
+  lines: number;
+  returnedKind: ReturnKind | null;
+  blocked: boolean;
+}
+
+export interface WaybillCreated {
+  id: string;
+  number: string;
+  /** Предупреждение при оформлении (У9-5): по этим заказам сейчас выдача была бы запрещена. */
+  warnings: Array<{ orderNumber: string; notPaid: number }>;
+}
+
+/** «Мои дела» по накладным и закрытию заказов (У9-19, У9-20, У9-22). */
+export interface DocsAttention {
+  returned: Array<{ id: string; number: string; clientName: string; kind: ReturnKind; note: string | null; at: string }>;
+  blocked: Array<{ id: string; number: string; clientName: string; orders: Array<{ orderNumber: string; notPaid: number }>; at: string }>;
+  corrections: Array<{ id: string; waybillId: string; number: string; clientName: string; reason: string; at: string }>;
+  toIssue: number;
+}

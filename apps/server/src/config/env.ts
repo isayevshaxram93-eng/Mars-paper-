@@ -49,6 +49,14 @@ const EnvSchema = z.object({
   PASSWORD_SCRYPT_LOG_N: z.coerce.number().int().min(10).max(20).default(16),
   /** За прокси (Caddy) адрес клиента берётся из X-Forwarded-For. В разработке — нет. */
   TRUST_PROXY: z.stringbool().default(false),
+
+  // --- Документы и копии (Шаг 9) ---
+  /** Браузер для печати PDF (Edge или Chrome). Пусто — ищется сам в обычных папках Windows. */
+  PDF_BROWSER: z.string().optional(),
+  /** Папка резервных копий (относительно корня проекта или полный путь). */
+  BACKUP_DIR: z.string().default('.data/backups'),
+  /** Автоматическая копия каждые столько часов (№40); 0 — выключено (тесты). */
+  BACKUP_EVERY_HOURS: z.coerce.number().min(0).max(168).default(6),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

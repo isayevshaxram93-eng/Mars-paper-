@@ -49,3 +49,105 @@
     padding: 0 16px;
   }
 }
+
+/* ---------- Накладная (У9-5) ---------- */
+.wb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wb-card.compact {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  margin-top: 4px;
+}
+.wb-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.wb-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wb-no {
+  font-size: 15px;
+}
+.wb-kv {
+  margin: 0;
+}
+.wb-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.wb-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.wb-lines li > span:first-child {
+  min-width: 0;
+}
+.wb-lines .num {
+  white-space: nowrap;
+  text-align: right;
+}
+.wb-units {
+  display: block;
+}
+.wb-issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.wb-issue .cl {
+  flex-basis: 100%;
+  margin: 0;
+}
+.seg-ctl.wrap {
+  flex-wrap: wrap;
+}
+.wb-form {
+  gap: 14px;
+}
+.wb-pick {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wb-order {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wb-on {
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .wb-lines li {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .wb-lines .num {
+    text-align: left;
+  }
+  .wb-issue .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

@@ -47,6 +47,11 @@ import type {
   AppSettingsView,
   PublicSettings,
   DelegationView,
+  DocsAttention,
+  ReturnKind,
+  WaybillCreated,
+  WaybillRow,
+  WaybillView,
 } from '@mars/shared';
 
 /** Ошибка сервера с кодом — по коду интерфейс показывает текст на языке сотрудника. */
@@ -274,7 +279,6 @@ export const api = {
   ordersToIssue: (signal?: AbortSignal) => call<IssueOrder[]>('GET', '/orders/issue', undefined, signal),
   swapUnit: (id: string, lineId: string, fromUnitId: string, toUnitId: string) =>
     call<void>('POST', `/orders/${id}/lines/${lineId}/swap`, { fromUnitId, toUnitId }),
-  issueOrder: (id: string, lineIds: string[]) => call<void>('POST', `/orders/${id}/issue`, { lineIds }),
   corrections: (status: 'awaiting' | 'done', signal?: AbortSignal) =>
     call<CorrectionView[]>('GET', `/stock/corrections?status=${status}`, undefined, signal),
   requestCorrection: (body: { unitId: string; newKg: string; reason: string; kind: CorrectionKind }) => call<{ id: string }>('POST', '/stock/corrections', body),
@@ -290,7 +294,26 @@ export const api = {
   delegationCandidates: (signal?: AbortSignal) => call<Array<{ id: string; fullName: string; role: Role }>>('GET', '/delegations/candidates', undefined, signal),
   assignDelegation: (body: { userId: string; startsAt: string; endsAt: string; note: string | null }) => call<{ id: string }>('POST', '/delegations', body),
   revokeDelegation: (id: string, reason: string) => call<void>('POST', `/delegations/${id}/revoke`, { reason }),
+  waybills: (params: { status: 'open' | 'issued' | 'all'; clientId?: string; orderId?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ status: params.status, ...(params.clientId ? { clientId: params.clientId } : {}), ...(params.orderId ? { orderId: params.orderId } : {}) });
+    return call<WaybillRow[]>('GET', `/waybills?${qs}`, undefined, signal);
+  },
+  waybill: (id: string, signal?: AbortSignal) => call<WaybillView>('GET', `/waybills/${id}`, undefined, signal),
+  waybillAttention: (signal?: AbortSignal) => call<DocsAttention>('GET', '/waybills/attention', undefined, signal),
+  createWaybill: (body: { lineIds: string[]; driver: { driverId: string | null; name: string; phone: string; plate: string }; note: string | null; idempotencyKey: string }) =>
+    call<WaybillCreated>('POST', '/waybills', body),
+  issueWaybill: (id: string) => call<void>('POST', `/waybills/${id}/issue`, { signedCopy: true }),
+  returnWaybill: (id: string, kind: ReturnKind, note: string | null) => call<void>('POST', `/waybills/${id}/return`, { kind, note }),
+  cancelWaybill: (id: string, reason: string) => call<void>('POST', `/waybills/${id}/cancel`, { reason }),
+  correctWaybill: (id: string, body: { name: string; phone: string; plate: string; note: string | null; reason: string }) =>
+    call<{ id: string; number: string }>('POST', `/waybills/${id}/corrections`, body),
+  decideWaybillCorrection: (cid: string, approve: boolean, note: string | null) => call<void>('POST', `/waybills/corrections/${cid}/decide`, { approve, note }),
+  closeOrder: (id: string, reason: string) => call<{ state: 'closed' | 'requested' }>('POST', `/orders/${id}/close`, { reason }),
+  decideClose: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/close/decide`, { approve, note }),
 };
+
+/** Адрес PDF документа: открывается в новой вкладке для печати (У9-1). */
+export const pdfUrl = (path: string, lang: 'ru' | 'uz-Latn') => `/api${path}?lang=${lang}`;
 
 export interface MassChangeBody {
   category: Category;
@@ -354,6 +377,8 @@ export interface IssueOrder {
   managerName: string | null;
   issueAllowed: boolean;
   wholeOnly: boolean;
+  /** Позиции в действующей накладной (У9-19). */
+  inWaybill: string[];
   lines: Array<{
     id: string;
     kind: LineKind;

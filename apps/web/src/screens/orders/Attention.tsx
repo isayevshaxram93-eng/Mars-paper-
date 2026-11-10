@@ -59,11 +59,11 @@ export function OrdersAttention({ me }: { me: Me }) {
             </div>
           </li>
         ))}
-        {a.approvals.map((r) => (
+        {a.approvals.filter((r) => r.kind !== ('credit' as string)).map((r) => (
           <li key={`${r.orderId}-${r.kind}`} className="item wrap">
             <Icon name="clock" />
             <div className="item-main">
-              <b>{r.kind === 'price' ? t('orders.att.price', { number: r.number }) : t('orders.att.change', { number: r.number })}</b>
+              <b>{r.kind === 'price' ? t('orders.att.price', { number: r.number }) : r.kind === 'close' ? t('mg.att.close', { number: r.number }) : t('orders.att.change', { number: r.number })}</b>
               <span className="cl">
                 {r.clientName} · {r.managerName ?? '—'} · <Money value={r.total} />
               </span>

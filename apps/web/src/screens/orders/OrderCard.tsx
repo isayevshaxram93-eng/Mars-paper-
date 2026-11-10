@@ -9,6 +9,8 @@ import { ErrorNote } from '../../ui';
 import { Sec } from '../clients/Sections';
 import { fmtKg } from '../stock/StockTab';
 import { Money, OrderFlags, StatusTrack, fmtSum, fmtWeight } from './parts';
+import { WaybillBadge, WaybillCard } from './WaybillCard';
+import { WaybillForm } from './WaybillForm';
 
 function useOrderAction<T>(id: string, fn: (v: T) => Promise<unknown>, after?: () => void) {
   const qc = useQueryClient();
@@ -339,7 +341,20 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
     case 'unit_swapped':
       return t('orders.ev.swapped', { from: d.from, to: d.to, before: s(d.sumBefore), sum: s(d.sum) });
     case 'issued':
+      if (d.waybill) return t(d.complete ? 'mg.ev.issued_wb' : 'mg.ev.issued_wb_part', { n: d.waybill });
       return d.complete ? t('orders.ev.issuedAll') : t('orders.ev.issuedPart');
+    case 'waybill_created':
+      return t('mg.ev.waybill_created', { n: d.waybill });
+    case 'waybill_returned':
+      return t('mg.ev.waybill_returned', { n: d.waybill, kind: t(`mg.wb.kind.${String(d.kind)}`) + (d.note ? ` — ${String(d.note)}` : '') });
+    case 'waybill_cancelled':
+      return t('mg.ev.waybill_cancelled', { n: d.waybill, reason: d.reason });
+    case 'closed':
+      return d.byFact ? t('mg.ev.closed_fact', { reason: d.reason, before: s(d.totalBefore), total: s(d.total) }) : t('mg.ev.closed');
+    case 'close_requested':
+      return t('mg.ev.close_requested', { reason: d.reason });
+    case 'close_decided':
+      return t(d.approve ? 'mg.ev.close_approved' : 'mg.ev.close_rejected');
     case 'cancelled':
       return t('orders.ev.cancelled', { reason: d.reason });
     case 'extended':
@@ -358,7 +373,10 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
 export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack: () => void; onEdit: (o: OrderView) => void; onRepeat: (o: OrderView) => void }) {
   const { t, i18n } = useTranslation();
   const q = useQuery({ queryKey: ['order', id], queryFn: ({ signal }) => api.order(id, signal), refetchInterval: 30_000 });
-  const [mode, setMode] = useState<'none' | 'cancel' | 'change' | 'reject' | 'approve'>('none');
+  const [mode, setMode] = useState<'none' | 'cancel' | 'change' | 'reject' | 'approve' | 'close'>('none');
+  const [wbForm, setWbForm] = useState(false);
+  const [wbOpen, setWbOpen] = useState<string | null>(null);
+  const [closeNote, setCloseNote] = useState<string | null>(null);
   const close = () => setMode('none');
   const toWorkshop = useOrderAction(id, () => api.toWorkshop(id));
   const fromWorkshop = useOrderAction(id, () => api.fromWorkshop(id));
@@ -367,6 +385,15 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
   const decide = useOrderAction(id, (v: { approve: boolean; note: string | null }) => api.decidePrice(id, v.approve, v.note), close);
   const decideChange = useOrderAction(id, (v: 'return' | 'cancel' | 'reject') => api.decideChange(id, v, null));
   const extend = useOrderAction(id, (d: number) => api.extendOrder(id, d));
+  const closeByFact = useOrderAction(
+    id,
+    async (r: string) => {
+      const res = await api.closeOrder(id, r);
+      setCloseNote(res.state === 'requested' ? 'requested' : null);
+    },
+    close,
+  );
+  const decideClose = useOrderAction(id, (approve: boolean) => api.decideClose(id, approve, null));
   const o = q.data;
   if (!o) {
     return (
@@ -375,7 +402,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       </section>
     );
   }
-  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error;
+  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error ?? closeByFact.error ?? decideClose.error;
   const shortage = o.lines.some((l) => l.shortageKg);
   return (
     <section className="panel ocard" aria-labelledby="oc-title">
@@ -404,6 +431,12 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
           <OrderFlags urgent={o.urgent} approval={o.approval} expired={o.reserveExpired} shortage={shortage} />
         </div>
         <div className="row-btns">
+          {o.can.waybill && !wbForm && (
+            <button type="button" className="btn primary" onClick={() => setWbForm(true)}>
+              <Icon name="file" />
+              {t('mg.wb.new')}
+            </button>
+          )}
           {o.can.toWorkshop && (
             <button type="button" className="btn" disabled={toWorkshop.isPending} onClick={() => toWorkshop.mutate(undefined)}>
               <Icon name="roll" />
@@ -432,6 +465,11 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
             <Icon name="repeat" />
             {t('orders.card.repeat')}
           </button>
+          {o.can.closeByFact && mode === 'none' && (
+            <button type="button" className="btn" onClick={() => setMode('close')}>
+              {t('mg.close.action')}
+            </button>
+          )}
           {o.can.cancel && mode === 'none' && (
             <button type="button" className="btn danger" onClick={() => setMode('cancel')}>
               {t('orders.card.cancel')}
@@ -441,14 +479,81 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
         {mode === 'cancel' && (
           <ReasonLine label={t('orders.card.cancelReason')} action={t('orders.card.cancel')} danger pending={cancel.isPending} onSubmit={(r) => cancel.mutate(r)} onClose={close} />
         )}
+        {mode === 'close' && (
+          <>
+            <p className="cl">{t('mg.close.lead')}</p>
+            {o.can.closeNeedsApproval && (
+              <p className="note info">
+                <Icon name="info" />
+                <span>{t('mg.close.needsGm')}</span>
+              </p>
+            )}
+            <ReasonLine label={t('mg.close.reason')} action={o.can.closeNeedsApproval ? t('mg.close.request') : t('mg.close.send')} pending={closeByFact.isPending} onSubmit={(r) => closeByFact.mutate(r)} onClose={close} />
+          </>
+        )}
+        {closeNote === 'requested' && (
+          <p className="ok-note" role="status">
+            <Icon name="check" />
+            {t('mg.close.requested')}
+          </p>
+        )}
         {mode === 'change' && (
           <ReasonLine label={t('orders.card.changeReason')} action={t('orders.card.send')} pending={change.isPending} onSubmit={(r) => change.mutate(r)} onClose={close} />
         )}
         <ErrorNote error={err} />
         {o.status === 'cancelled' && o.cancelReason && <p className="cl">{t('orders.card.cancelledWhy', { reason: o.cancelReason })}</p>}
+        {o.status === 'closed' && o.closedAt && (
+          <p className="cl">{o.closeReason ? t('mg.close.closedWhy', { reason: o.closeReason }) : t('mg.close.closedAt', { at: formatDateTime(o.closedAt, i18n.language) })}</p>
+        )}
       </div>
 
+      {wbForm && (
+        <Sec title={t('mg.wb.new')}>
+          <WaybillForm order={o} onClose={() => setWbForm(false)} />
+        </Sec>
+      )}
+
       <OrderMoneyBlock o={o} />
+
+      {o.closeRequest && (
+        <Sec title={t('mg.close.title')}>
+          <p>{t('mg.close.line', { who: o.closeRequest.by ?? '', reason: o.closeRequest.reason })}</p>
+          {o.can.decideClose ? (
+            <div className="row-btns">
+              <button type="button" className="btn" disabled={decideClose.isPending} onClick={() => decideClose.mutate(true)}>
+                <Icon name="check" />
+                {t('mg.close.approve')}
+              </button>
+              <button type="button" className="btn quiet" disabled={decideClose.isPending} onClick={() => decideClose.mutate(false)}>
+                {t('mg.close.reject')}
+              </button>
+            </div>
+          ) : (
+            <p className="cl">{t('orders.card.waitApproval')}</p>
+          )}
+        </Sec>
+      )}
+
+      {o.waybills.length > 0 && (
+        <Sec title={t('mg.wb.list')}>
+          <ul className="items">
+            {o.waybills.map((w) => (
+              <li key={w.id} className="item wrap">
+                <button type="button" className="item-main rowlink-block" aria-expanded={wbOpen === w.id} onClick={() => setWbOpen(wbOpen === w.id ? null : w.id)}>
+                  <b>{w.number}</b>
+                  <span className="cl">{formatDateTime(w.issuedAt ?? w.createdAt, i18n.language)}</span>
+                </button>
+                <WaybillBadge status={w.status} />
+                {wbOpen === w.id && (
+                  <div className="item-full">
+                    <WaybillCard id={w.id} compact />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Sec>
+      )}
 
       {o.approval === 'pending' && (
         <Sec title={t('orders.card.approvalTitle')}>
@@ -513,7 +618,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       </Sec>
 
       <Sec title={t('orders.card.reserveTitle')}>
-        {o.status === 'cancelled' || o.status === 'issued' ? (
+        {o.status === 'cancelled' || o.status === 'issued' || o.status === 'closed' ? (
           <p className="cl">{t('orders.card.noReserve')}</p>
         ) : o.reserveUntil ? (
           <p className={o.reserveExpired ? 'err' : 'cl'}>

@@ -2,10 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type IssueOrder } from '../../api';
-import { Icon } from '../../icons';
 import { ErrorNote } from '../../ui';
 import { fmtKg } from '../stock/StockTab';
 import { fmtSum } from './parts';
+import { WaybillCard } from './WaybillCard';
 
 /** Замена рулона перед выдачей (З6-5): на другой свободный того же формата. */
 function Swap({ order, line, onDone }: { order: IssueOrder; line: IssueOrder['lines'][number]; onDone: () => void }) {
@@ -71,20 +71,12 @@ function Swap({ order, line, onDone }: { order: IssueOrder; line: IssueOrder['li
   );
 }
 
-function IssueItem({ o }: { o: IssueOrder }) {
+/** Готовый заказ без накладной: склад видит товар и может заменить рулон до оформления накладной (У9-19). */
+function ReadyItem({ o }: { o: IssueOrder }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
-  const open = o.lines.filter((l) => l.state === 'open');
-  const [pick, setPick] = useState<string[]>(open.map((l) => l.id));
   const [swapping, setSwapping] = useState<string | null>(null);
-  const issue = useMutation({
-    mutationFn: () => api.issueOrder(o.id, pick),
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['ordersToIssue'] });
-      await qc.invalidateQueries({ queryKey: ['stock'] });
-    },
-    onError: () => void qc.invalidateQueries({ queryKey: ['ordersToIssue'] }),
-  });
+  const open = o.lines.filter((l) => l.state === 'open' && !o.inWaybill.includes(l.id));
+  if (!open.length) return null;
   return (
     <li className="item wrap issue-item">
       <div className="item-main">
@@ -103,29 +95,20 @@ function IssueItem({ o }: { o: IssueOrder }) {
       </span>
       {o.wholeOnly && <p className="item-full cl">{t('fin.wholeOnly')}</p>}
       <ul className="item-full issue-lines">
-        {o.lines.map((l) => (
+        {open.map((l) => (
           <li key={l.id}>
-            <label className="check">
-              <input
-                type="checkbox"
-                disabled={l.state !== 'open'}
-                checked={l.state === 'open' && pick.includes(l.id)}
-                onChange={(e) => setPick((p) => (e.target.checked ? [...p, l.id] : p.filter((x) => x !== l.id)))}
-              />
-              <span>
-                <b>
-                  {l.label} · {l.format}
-                </b>
-                <span className="cl">
-                  {' '}
-                  {l.kind === 'sheets' || l.sheet
-                    ? `${l.sheet} ${t('catalog.cm')} · ${t('orders.sheetsN', { count: l.sheets ?? 0, n: fmtSum(l.sheets ?? 0) })} · ${fmtKg(l.weightKg ?? 0)} ${t('stock.kg')}`
-                    : `${l.units.map((u) => `${u.number} (${fmtKg(u.weightKg)})`).join(', ')} = ${fmtKg(l.weightKg ?? 0)} ${t('stock.kg')}`}
-                  {l.state === 'issued' ? ` · ${t('orders.issue.done')}` : ''}
-                </span>
+            <span>
+              <b>
+                {l.label} · {l.format}
+              </b>
+              <span className="cl">
+                {' '}
+                {l.kind === 'sheets' || l.sheet
+                  ? `${l.sheet} ${t('catalog.cm')} · ${t('orders.sheetsN', { count: l.sheets ?? 0, n: fmtSum(l.sheets ?? 0) })} · ${fmtKg(l.weightKg ?? 0)} ${t('stock.kg')}`
+                  : `${l.units.map((u) => `${u.number} (${fmtKg(u.weightKg)})`).join(', ')} = ${fmtKg(l.weightKg ?? 0)} ${t('stock.kg')}`}
               </span>
-            </label>
-            {l.kind !== 'sheets' && l.state === 'open' && swapping !== l.id && (
+            </span>
+            {l.kind !== 'sheets' && swapping !== l.id && (
               <button type="button" className="btn quiet sm" onClick={() => setSwapping(l.id)}>
                 {l.kind === 'packs' ? t('orders.issue.swapPack') : t('orders.issue.swapRoll')}
               </button>
@@ -134,32 +117,63 @@ function IssueItem({ o }: { o: IssueOrder }) {
           </li>
         ))}
       </ul>
-      <ErrorNote error={issue.error} />
-      <div className="item-full row-btns">
-        <button type="button" className="btn sm" disabled={!pick.length || issue.isPending || (o.wholeOnly && pick.length !== open.length)} onClick={() => issue.mutate()}>
-          <Icon name="truck" />
-          {pick.length === open.length ? t('orders.issue.issueAll') : t('orders.issue.issuePart', { count: pick.length })}
-        </button>
-      </div>
     </li>
   );
 }
 
 /**
- * Выдача заказов складом (Р-06, №76–77): целиком или частями, с заменой рулона на другой того же
- * формата (З6-5). Деньги склад не видит. Проверка оплаты появится на Шаге «Финансы».
+ * Выдача (Р-06, У9-5): склад выдаёт только по накладной, которую оформил менеджер. «Выдано» — с
+ * отметкой «Подписанный экземпляр получен»; несовпадение — «Вернуть менеджеру». Деньги склад не видит.
  */
 export function IssueOrders() {
   const { t } = useTranslation();
+  const wbs = useQuery({ queryKey: ['waybills', 'open'], queryFn: ({ signal }) => api.waybills({ status: 'open' }, signal), refetchInterval: 30_000 });
   const q = useQuery({ queryKey: ['ordersToIssue'], queryFn: ({ signal }) => api.ordersToIssue(signal), refetchInterval: 30_000 });
+  const [open, setOpen] = useState<string | null>(null);
+  const drafts = (wbs.data ?? []).filter((w) => w.status === 'draft');
+  const ready = (q.data ?? []).filter((o) => o.lines.some((l) => l.state === 'open' && !o.inWaybill.includes(l.id)));
   return (
     <>
-      <p className="pb muted small rules">{t('orders.issue.lead')}</p>
-      <ErrorNote error={q.error} />
-      {q.isSuccess && q.data.length === 0 && <p className="pb muted">{t('orders.issue.empty')}</p>}
+      <h3 className="list-h">{t('mg.wb.toIssue')}</h3>
+      <ErrorNote error={wbs.error} />
+      {wbs.isSuccess && drafts.length === 0 && <p className="pb muted">{t('mg.wb.toIssueEmpty')}</p>}
       <ul className="items pad">
-        {q.data?.map((o) => (
-          <IssueItem key={`${o.id}-${o.lines.map((l) => l.state + l.units.map((u) => u.id).join()).join()}`} o={o} />
+        {drafts.map((w) => (
+          <li key={w.id} className="item wrap">
+            <button type="button" className="item-main rowlink-block" aria-expanded={open === w.id} onClick={() => setOpen(open === w.id ? null : w.id)}>
+              <b>
+                {w.number} · {w.clientName}
+              </b>
+              <span className="cl">
+                {w.orders.join(', ')} · {w.driverName}, {w.driverPlate} · {fmtKg(w.totalKg)} {t('stock.kg')}
+              </span>
+            </button>
+            {w.blocked ? (
+              <span className="badge bad">
+                <i aria-hidden="true" />
+                {t('fin.issueNotPaid')}
+              </span>
+            ) : (
+              <span className="badge wait">
+                <i aria-hidden="true" />
+                {t('mg.wb.status.draft')}
+              </span>
+            )}
+            {open === w.id && (
+              <div className="item-full">
+                <WaybillCard id={w.id} compact />
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <h3 className="list-h">{t('mg.wb.readyOrders')}</h3>
+      <p className="pb muted small rules">{t('mg.wb.readyLead')}</p>
+      <ErrorNote error={q.error} />
+      {q.isSuccess && ready.length === 0 && <p className="pb muted">{t('orders.issue.empty')}</p>}
+      <ul className="items pad">
+        {ready.map((o) => (
+          <ReadyItem key={`${o.id}-${o.lines.map((l) => l.state + l.units.map((u) => u.id).join()).join()}`} o={o} />
         ))}
       </ul>
     </>

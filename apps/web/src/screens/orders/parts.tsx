@@ -26,13 +26,14 @@ export function Money({ value, approx }: { value: number; approx?: boolean }) {
   );
 }
 
-const STEPS: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed'];
+// «Выдан» больше не присваивается: полная выдача сразу закрывает заказ (У9-8).
+const STEPS: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issued', 'closed'];
 
-/** Дорожка статуса (DESIGN.md, Status Track): шесть шагов, пройденные — бордовым. */
+/** Дорожка статуса (DESIGN.md, Status Track): пройденные шаги — бордовым. */
 export function StatusTrack({ status }: { status: OrderStatus }) {
   const { t } = useTranslation();
   const cancelled = status === 'cancelled';
-  const at = STEPS.indexOf(status);
+  const at = STEPS.indexOf(status === 'issued' ? 'closed' : status);
   return (
     <div className={`track${cancelled ? ' off' : ''}`}>
       <div className="track-bar" aria-hidden="true">

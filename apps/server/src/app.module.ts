@@ -9,11 +9,12 @@ import { ConfigModule } from './config/config.module';
 import { DbModule } from './db/db.module';
 import { HealthModule } from './health/health.module';
 import { SettingsModule } from './settings/settings.module';
+import { DocumentsModule } from './documents/documents.module';
 import { ManagementModule } from './management/management.module';
 
 /**
  * Корневой модуль. Модули Этапа 1 (клиенты, каталог, склад, заказы,
  * финансы, управление) подключаются здесь по мере готовности шагов.
  */
-@Module({ imports: [ConfigModule, DbModule, AuthModule, SettingsModule, ClientsModule, CatalogModule, StockModule, OrdersModule, FinanceModule, ManagementModule, HealthModule] })
+@Module({ imports: [ConfigModule, DbModule, AuthModule, SettingsModule, DocumentsModule, ClientsModule, CatalogModule, StockModule, OrdersModule, FinanceModule, ManagementModule, HealthModule] })
 export class AppModule {}

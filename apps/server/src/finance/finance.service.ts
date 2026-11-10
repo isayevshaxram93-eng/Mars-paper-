@@ -177,6 +177,20 @@ export class FinanceService {
     return used <= limit && !all.some((x) => overdueOf(x, now));
   }
 
+  /**
+   * Сколько не оплачено, если выдача value сум товара заказа сейчас запрещена (Ф8-2); null — выдать можно.
+   * Под замком клиента, чтобы одновременная отмена оплаты не прошла мимо.
+   */
+  async issueBlock(tx: Tx, orderId: string, value: number): Promise<number | null> {
+    const { rows: c } = await tx.execute<{ client_id: string }>(sql`select client_id from orders where id = ${orderId}`);
+    const clientId = c[0]!.client_id;
+    await this.lockClient(tx, clientId);
+    const all = await this.clientRows(tx, clientId);
+    const o = all.find((x) => x.id === orderId)!;
+    const { limit } = await this.creditTerms(tx, clientId);
+    return this.allowed(o, all, limit, value, Date.now()) ? null : o.issued + value - o.paid;
+  }
+
   /** Проверка перед выдачей: под замком клиента, чтобы одновременная отмена оплаты не прошла мимо. */
   async checkIssue(tx: Tx, orderId: string, value: number): Promise<void> {
     const { rows: c } = await tx.execute<{ client_id: string }>(sql`select client_id from orders where id = ${orderId}`);

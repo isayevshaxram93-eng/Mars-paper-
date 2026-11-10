@@ -50,3 +50,27 @@ export async function payAll(cashier: Agent, clientId: string): Promise<void> {
     await cashier.post('/api/finance/payments').send({ clientId, amount: f.unpaid, method: 'cash', idempotencyKey: `t-${Date.now()}-${Math.random().toString(36).slice(2, 12)}` }).expect(201);
   }
 }
+
+/** Вымышленный водитель для накладных (№78). */
+export const TEST_DRIVER = { name: 'Тестовый Водитель', phone: '901234567', plate: '01 A 123 BC' };
+
+/**
+ * Выдача по накладной (У9-5): creator (менеджер, ГМ, владелец) оформляет накладную, склад нажимает
+ * «Выдано» с отметкой «Подписанный экземпляр получен». Если черновик на эти позиции уже есть
+ * (прошлая попытка была заблокирована) — склад подтверждает его. Возвращает ответ последнего шага.
+ */
+export async function issueByWaybill(creator: Agent, warehouse: Agent, orderId: string, lineIds?: string[]) {
+  const v = (await creator.get(`/api/orders/${orderId}`)).body as { lines: Array<{ id: string; state: string }>; inWaybill: string[] };
+  const ids = lineIds ?? v.lines.filter((l) => l.state === 'open').map((l) => l.id);
+  let id: string | null = null;
+  if (ids.length && ids.every((x) => v.inWaybill?.includes(x))) {
+    const open = (await creator.get(`/api/waybills?status=open&orderId=${orderId}`)).body as Array<{ id: string; status: string }>;
+    id = open.find((w) => w.status === 'draft')?.id ?? null;
+  }
+  if (!id) {
+    const c = await creator.post('/api/waybills').send({ lineIds: ids, driver: TEST_DRIVER });
+    if (c.status !== 201) return c;
+    id = c.body.id as string;
+  }
+  return warehouse.post(`/api/waybills/${id}/issue`).send({ signedCopy: true });
+}

@@ -2,7 +2,7 @@ import { ROLES, billedWeightKg, sheetsWeightRaw, sumSheets, type Role } from '@m
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
-import { payAll, pricedProduct, sheetsLine } from './orders-helpers';
+import { issueByWaybill, payAll, pricedProduct, sheetsLine } from './orders-helpers';
 
 type G = { productId: string; formatId: string };
 
@@ -130,7 +130,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     let v = await order(o.id);
     expect(v.status).toBe('in_workshop');
     expect(v.lines[0].factState).toBe('weight_recheck');
-    await agents.warehouse.post(`/api/orders/${o.id}/issue`).send({ lineIds: [o.lineId] }).expect(409);
+    expect((await issueByWaybill(agents.chief_manager, agents.warehouse, o.id, [o.lineId])).status).toBe(409);
     // Менеджер не подтверждает до повторной проверки
     await mgr().post(`/api/orders/${o.id}/lines/${o.lineId}/confirm-weight`).send({ reason: 'Проверено' }).expect(409);
     // Повторная проверка: снова вне допуска — ждёт решения менеджера
@@ -245,7 +245,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     await remainder(cut(), roll!, '160').expect(200);
     await fact(cut(), o, '231.7', 1000).expect(200);
     await payAll(agents.cashier, clientId);
-    await agents.warehouse.post(`/api/orders/${o.id}/issue`).send({ lineIds: [o.lineId] }).expect(204);
+    expect((await issueByWaybill(agents.chief_manager, agents.warehouse, o.id, [o.lineId])).status).toBe(204);
     const before = await order(o.id);
     // Заказ выдан — вид Б невозможен, это складское расхождение
     await agents.warehouse.post('/api/stock/corrections').send({ unitId: roll, newKg: '157', reason: 'Перевзвесили', kind: 'production' }).expect(400);

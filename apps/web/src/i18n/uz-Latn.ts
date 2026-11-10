@@ -637,7 +637,7 @@ export const uzLatn: Messages = {
   orders: {
     new: 'Yangi buyurtma',
     search: 'Buyurtma raqami yoki mijoz',
-    tabs: { active: 'Ishda', ready: 'Berishga tayyor', done: 'Berilgan', cancelled: 'Bekor qilingan', all: 'Barchasi' },
+    tabs: { active: 'Ishda', ready: 'Berishga tayyor', done: 'Yopilgan', cancelled: 'Bekor qilingan', all: 'Barchasi' },
     cols: { order: 'Buyurtma', items: 'Tovar', sum: 'Summa', status: 'Holat' },
     empty: 'Bu yerda buyurtmalar yoʻq.',
     emptySearch: 'Hech narsa topilmadi.',
@@ -1107,6 +1107,14 @@ export const uzLatn: Messages = {
     CONFLICT: 'Siz ishlayotganingizda maʼlumotlarni boshqa xodim oʻzgartirdi. Karta yangilandi — tekshirib, qayta urinib koʻring.',
     BAD_REQUEST: 'Soʻrov bajarilmadi. Maʼlumotlarni tekshiring.',
     NETWORK: 'Server bilan aloqa yoʻq. Internetni tekshirib, qayta urinib koʻring.',
+    NOT_PAID: 'Berish taqiqlangan: {{sum}} soʻm toʻlanmagan. Toʻlov yoki bosh menejerning qarzga ruxsati kerak.',
+    NOT_PAID_ORDERS: 'Yuk xati boʻyicha berish taqiqlangan: {{orders}}. Toʻlov yoki bosh menejerning qarzga ruxsati kerak.',
+    SELF_CONFIRM: 'Oʻz yuk xatingizni omborning boshqa xodimi tasdiqlaydi.',
+    IN_WAYBILL: 'Pozitsiya allaqachon yuk xatida. Avval yuk xati qoralamasini bekor qiling.',
+    WHOLE_ONLY: 'Ombordagi tayyor varaqli buyurtma faqat toʻliq beriladi.',
+    NOT_READY: 'Buyurtma hali berishga tayyor emas: kesish tugamagan yoki narx tasdiqlanmagan.',
+    PDF_UNAVAILABLE: 'PDF tayyorlab boʻlmadi. Keyinroq qayta urinib koʻring.',
+    BACKUP_FAILED: 'Zaxira nusxa yaratilmadi. Tafsilotlar — nusxalar roʻyxatida.',
     weak: {
       too_short: 'Parol 8 ta belgidan qisqa.',
       too_long: 'Parol 128 ta belgidan uzun.',

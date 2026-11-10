@@ -296,6 +296,8 @@ export const sheetBatches = pgTable(
       .notNull()
       .references(() => orderLines.id),
     cutterId: uuid('cutter_id').references(() => users.id),
+    /** surplus — лишние листы (Л-7); closed — изготовленные невыданные листы при «Закрыть по факту» (У9-22). */
+    source: text('source').notNull().default('surplus'),
     status: text('status').notNull().default('available'),
     /** Формат рулона, из которого резали партию. */
     formatId: uuid('format_id').references(() => productFormats.id),
@@ -306,7 +308,8 @@ export const sheetBatches = pgTable(
   },
   (t) => [
     uniqueIndex('sheet_batches_number_key').on(t.number),
-    uniqueIndex('sheet_batches_line_key').on(t.lineId),
+    uniqueIndex('sheet_batches_line_key').on(t.lineId, t.source),
+    check('sheet_batches_source_check', sql`${t.source} in ('surplus', 'closed')`),
     index('sheet_batches_product_idx').on(t.productId, t.status),
     check('sheet_batches_sheets_check', sql`${t.sheets} > 0`),
     check('sheet_batches_status_check', sql`${t.status} in ('available', 'reserved', 'sold') and (${t.status} = 'available') = (${t.reservedLineId} is null)`),

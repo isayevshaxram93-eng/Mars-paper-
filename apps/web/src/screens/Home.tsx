@@ -5,6 +5,7 @@ import { api, fetchHealth } from '../api';
 import { formatDateTime } from '../i18n';
 import { Icon } from '../icons';
 import { OrdersAttention } from './orders/Attention';
+import { DocsAttention } from './orders/DocsAttention';
 import { FinanceAttention } from './payments/FinanceAttention';
 
 function StatusRow({ label, ok, value }: { label: string; ok: boolean | null; value: string }) {
@@ -127,6 +128,7 @@ export function HomeScreen({ me, go }: { me: Me; go: (s: Screen, q?: string) => 
         </div>
       </section>
       <OrdersAttention me={me} />
+      <DocsAttention me={me} go={go} />
       <FinanceAttention me={me} />
       <Attention me={me} go={go} />
       <section className="panel" aria-labelledby="now-title">

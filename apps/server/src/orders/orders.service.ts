@@ -168,7 +168,7 @@ export class OrdersService {
   }
 
   /** Свой заказ: оформил сам или клиент закреплён за ним (раздел 8: «Заказ — свои»). */
-  private async ownCheck(ctx: AuthContext, order: { manager_id: string; client_id: string }): Promise<boolean> {
+  async ownCheck(ctx: AuthContext, order: { manager_id: string; client_id: string }): Promise<boolean> {
     if (this.all(ctx)) return true;
     if (!hasPermission(ctx.user, 'orders.own')) return false;
     if (order.manager_id === ctx.user.id) return true;
@@ -494,6 +494,7 @@ export class OrdersService {
       if (o.status !== 'placed' && o.status !== 'ready') throw Errors.badRequest('Заказ уже в цеху или выдан: изменения — через запрос главному менеджеру');
       // После цеха бумага уже списана с рулонов: изменение создало бы второй резерв (Р-09).
       if (o.workshop_at) throw Errors.badRequest('Заказ прошёл цех: изменения — через запрос главному менеджеру (Р-09)');
+      await this.noActiveWaybill(tx, id);
       await this.stock.lockGroups(tx, [...pre.map((r) => ({ productId: r.product_id, formatId: r.format_id })), ...prepared]);
       const old = await this.linesOf(tx, id);
       if (old.some((l) => l.state === 'issued')) throw Errors.badRequest('Часть заказа уже выдана');
@@ -537,6 +538,7 @@ export class OrdersService {
     if ((o.status === 'in_workshop' || o.workshop_at) && !this.all(ctx)) throw Errors.badRequest('Заказ в цеху: отмена — через запрос главному менеджеру (Р-09)');
     const lines = await this.linesOf(tx, o.id);
     if (lines.some((l) => l.state === 'issued')) throw Errors.badRequest('Часть заказа уже выдана');
+    await this.noActiveWaybill(tx, o.id);
     await this.stock.lockGroups(tx, lines.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
     for (const l of lines) {
       await tx.execute(sql`update order_lines set state = 'cancelled' where id = ${l.id}`);
@@ -878,15 +880,15 @@ export class OrdersService {
   }
 
   /** Приход лишних листов партией (Л-7): без подтверждения кладовщика; одна партия на позицию. */
-  private async surplusBatch(tx: Tx, ctx: AuthContext, orderId: string, l: FactLine, sheets: number): Promise<string> {
+  private async surplusBatch(tx: Tx, ctx: AuthContext, orderId: string, l: FactLine, sheets: number, source: 'surplus' | 'closed' = 'surplus'): Promise<string> {
     const { rows: n } = await tx.execute<{ v: number }>(sql`
       insert into document_sequences (prefix, next_value) values ('G', 2)
       on conflict (prefix) do update set next_value = document_sequences.next_value + 1
       returning next_value - 1 as v`);
     const number = `G-${String(n[0]!.v).padStart(6, '0')}`;
     const { rows } = await tx.execute<{ id: string }>(sql`
-      insert into sheet_batches (number, product_id, format_id, sheet_width_cm, sheet_length_cm, density_gsm, sheets, order_id, line_id, cutter_id, created_by)
-      values (${number}, ${l.product_id}, ${l.format_id}, ${l.sheet_width_cm}, ${l.sheet_length_cm}, ${l.density_gsm}, ${sheets}, ${orderId}, ${l.id}, ${l.weighed_by}, ${ctx.user.id})
+      insert into sheet_batches (number, product_id, format_id, sheet_width_cm, sheet_length_cm, density_gsm, sheets, order_id, line_id, cutter_id, created_by, source)
+      values (${number}, ${l.product_id}, ${l.format_id}, ${l.sheet_width_cm}, ${l.sheet_length_cm}, ${l.density_gsm}, ${sheets}, ${orderId}, ${l.id}, ${l.weighed_by}, ${ctx.user.id}, ${source})
       returning id`);
     await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${rows[0]!.id}, 'receipt', ${sheets}, ${ctx.user.id})`);
     await this.audit.write(tx, {
@@ -1009,6 +1011,8 @@ export class OrdersService {
         select id, kind, state, product_id, format_id, reservation_id, price, sum from order_lines where id = ${lineId} and order_id = ${id}`);
       const l = rows[0];
       if (!l || l.kind === 'sheets' || l.state !== 'open') throw Errors.notFound();
+      // После оформления накладной рулон меняют только через «Вернуть менеджеру» (У9-19).
+      await this.noActiveWaybill(tx, id, lineId);
       await this.stock.lockGroups(tx, [{ productId: l.product_id, formatId: l.format_id }]);
       const { rows: units } = await tx.execute<{ id: string; number: string; state: string; reservation_id: string | null; current: string; product_id: string; format_id: string }>(sql`
         select id, number, state, reservation_id, current_weight_kg as current, product_id, format_id from stock_units
@@ -1042,47 +1046,156 @@ export class OrdersService {
   }
 
   /**
-   * Выдача (Р-06): заведующий складом выдаёт заказ целиком или частями (№76–77). Рулоны и пачки
-   * списываются со склада; листы уже списаны с рулонов при резке. Повторная выдача невозможна (T-34).
-   * Проверка оплаты и лимита перед выдачей подключается на Шаге «Финансы».
+   * Выдача позиций заказа по накладной (Р-06, У9-5): вызывается только из «Выдано» склада внутри
+   * транзакции накладной; оплата и лимит уже проверены. Рулоны и пачки списываются со склада; листы
+   * уже списаны с рулонов при резке. Повторная выдача невозможна (T-34).
+   * Полная выдача сразу закрывает заказ независимо от оплаты (У9-8).
    */
-  async issue(ctx: AuthContext, id: string, lineIds: string[], ip: string | null): Promise<void> {
-    if (!lineIds.length || lineIds.some((x) => !UUID.test(x))) throw Errors.badRequest('Выберите позиции для выдачи');
-    await this.db.transaction(async (tx) => {
-      const o = await this.lockOrderForWarehouse(tx, id);
-      if (o.status !== 'ready' && o.status !== 'partially_issued') throw orderConflict('Заказ не готов к выдаче или уже выдан');
-      if (o.approval === 'pending' || o.approval === 'rejected') throw Errors.badRequest('Цена заказа не одобрена');
-      const lines = await this.linesOf(tx, id);
-      const pick = lines.filter((l) => lineIds.includes(l.id));
-      if (pick.length !== new Set(lineIds).size) throw Errors.notFound();
-      if (pick.some((l) => l.state !== 'open')) throw orderConflict('Позиция уже выдана');
-      if (pick.some((l) => (l.kind === 'sheets' || l.sheet_width_cm) && l.fact_state !== 'ok')) throw Errors.badRequest('Сначала резчик вводит вес и количество листов, отклонения согласуются');
-      // Смешанный заказ (готовые листы + резка) выдаётся только целиком после полной готовности (решение 10).
-      if (lines.some((l) => l.batch_sheets > 0) && (o.status !== 'ready' || lines.some((l) => l.state === 'open' && !lineIds.includes(l.id)))) {
-        throw Errors.badRequest('Заказ с готовыми листами со склада выдаётся только целиком');
+  async issueInTx(tx: Tx, ctx: AuthContext, id: string, lineIds: string[], waybill: string): Promise<{ closed: boolean }> {
+    const o = await this.lockOrderForWarehouse(tx, id);
+    if (o.status !== 'ready' && o.status !== 'partially_issued') throw orderConflict(`Заказ ${o.number} не готов к выдаче или уже выдан`);
+    if (o.approval === 'pending' || o.approval === 'rejected') throw Errors.badRequest(`Цена заказа ${o.number} не одобрена`);
+    const lines = await this.linesOf(tx, id);
+    const pick = lines.filter((l) => lineIds.includes(l.id));
+    if (pick.length !== new Set(lineIds).size) throw orderConflict('Позиции накладной изменились');
+    if (pick.some((l) => l.state !== 'open')) throw orderConflict('Позиция уже выдана');
+    if (pick.some((l) => (l.kind === 'sheets' || l.sheet_width_cm) && l.fact_state !== 'ok')) throw Errors.badRequest('Сначала резчик вводит вес и количество листов, отклонения согласуются');
+    // Смешанный заказ (готовые листы + резка) выдаётся только целиком (решение 10, У9-18).
+    if (lines.some((l) => l.batch_sheets > 0) && (o.status !== 'ready' || lines.some((l) => l.state === 'open' && !lineIds.includes(l.id)))) {
+      throw Errors.badRequest(`Заказ ${o.number} с готовыми листами со склада выдаётся только целиком`);
+    }
+    await this.stock.lockGroups(tx, pick.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
+    const issued: Array<Record<string, unknown>> = [];
+    for (const l of pick) {
+      if (l.kind !== 'sheets') {
+        const r = await this.stock.issueIn(tx, ctx, l.reservation_id);
+        issued.push({ line: l.id, units: r.units, kg: r.kg });
+      } else {
+        issued.push({ line: l.id, kg: kg(l.actual_kg) });
       }
-      await this.finance.checkIssue(tx, id, pick.reduce((x, l) => x + Number(l.sum), 0));
-      await this.stock.lockGroups(tx, pick.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
-      const issued: Array<Record<string, unknown>> = [];
-      for (const l of pick) {
-        if (l.kind !== 'sheets') {
-          const r = await this.stock.issueIn(tx, ctx, l.reservation_id);
-          issued.push({ line: l.id, units: r.units, kg: r.kg });
-        } else {
-          issued.push({ line: l.id, kg: kg(l.actual_kg) });
-        }
-        await tx.execute(sql`update order_lines set state = 'issued', issued_at = now(), issued_by = ${ctx.user.id} where id = ${l.id}`);
-        const { rows: sold } = await tx.execute<{ id: string; sheets: number }>(sql`
-          update sheet_batches set status = 'sold' where reserved_line_id = ${l.id} and status = 'reserved' returning id, sheets`);
-        for (const b of sold) await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${b.id}, 'issue', ${b.sheets}, ${ctx.user.id})`);
+      await tx.execute(sql`update order_lines set state = 'issued', issued_at = now(), issued_by = ${ctx.user.id} where id = ${l.id}`);
+      const { rows: sold } = await tx.execute<{ id: string; sheets: number }>(sql`
+        update sheet_batches set status = 'sold' where reserved_line_id = ${l.id} and status = 'reserved' returning id, sheets`);
+      for (const b of sold) await tx.execute(sql`insert into sheet_batch_moves (batch_id, type, sheets, by_id) values (${b.id}, 'issue', ${b.sheets}, ${ctx.user.id})`);
+    }
+    await this.finance.afterIssue(tx, id);
+    const left = lines.filter((l) => l.state === 'open' && !lineIds.includes(l.id)).length;
+    await this.event(tx, ctx, id, 'issued', { lines: issued, complete: left === 0, waybill });
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.issued', objectType: 'order', objectId: id, newValues: { number: o.number, lines: issued.length, complete: left === 0, waybill } });
+    if (left === 0) {
+      await tx.execute(sql`update orders set status = 'closed', closed_at = now(), closed_by = ${ctx.user.id}, version = version + 1, updated_at = now() where id = ${id}`);
+      await this.event(tx, ctx, id, 'closed', { waybill });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.closed', objectType: 'order', objectId: id, newValues: { number: o.number, waybill } });
+    } else {
+      await tx.execute(sql`update orders set status = 'partially_issued', version = version + 1, updated_at = now() where id = ${id}`);
+    }
+    return { closed: left === 0 };
+  }
+
+  /** Позиции заказа в действующей (неподтверждённой) накладной: менять их нельзя (У9-19). */
+  async activeWaybillLines(tx: Tx | null, orderId: string): Promise<Array<{ line_id: string; number: string }>> {
+    const q = sql`
+      select wl.line_id, w.number from waybill_lines wl join waybills w on w.id = wl.waybill_id
+       where wl.order_id = ${orderId} and wl.active and w.status in ('draft', 'returned')`;
+    const { rows } = tx ? await tx.execute<{ line_id: string; number: string }>(q) : await this.db.execute<{ line_id: string; number: string }>(q);
+    return rows;
+  }
+
+  private async noActiveWaybill(tx: Tx, orderId: string, lineId?: string) {
+    const rows = await this.activeWaybillLines(tx, orderId);
+    const hit = lineId ? rows.find((r) => r.line_id === lineId) : rows[0];
+    if (hit) throw orderConflict(`Позиция уже в накладной ${hit.number}. Сначала менеджер отменяет черновик накладной`);
+  }
+
+  // ---------- «Закрыть по факту» (№74–75, R-052, R-053, У9-22, У9-26) ----------
+
+  /**
+   * Менеджер закрывает частично выданный заказ по факту сам, если заказ не передавался в цех и не
+   * возникает переплаты; иначе — запрос главному менеджеру. ГМ и владелец закрывают сразу.
+   */
+  async closeByFact(ctx: AuthContext, id: string, reason: string, ip: string | null): Promise<{ state: 'closed' | 'requested' }> {
+    return this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      const plan = await this.closePlan(tx, o);
+      if (plan.needsApproval && !this.approvesPrices(ctx)) {
+        const { rows: dup } = await tx.execute(sql`select 1 from order_requests where order_id = ${id} and kind = 'close' and status = 'pending'`);
+        if (dup.length) throw orderConflict('Запрос уже отправлен и ждёт решения');
+        await tx.execute(sql`insert into order_requests (order_id, kind, reason, requested_by) values (${id}, 'close', ${reason}, ${ctx.user.id})`);
+        await this.event(tx, ctx, id, 'close_requested', { reason, workshop: plan.workshop, overpaid: plan.overpaid });
+        await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.close_requested', objectType: 'order', objectId: id, reason, ip });
+        return { state: 'requested' as const };
       }
-      await this.finance.afterIssue(tx, id);
-      const left = lines.filter((l) => l.state === 'open' && !lineIds.includes(l.id)).length;
-      const status: OrderStatus = left === 0 ? 'issued' : 'partially_issued';
-      await tx.execute(sql`update orders set status = ${status}, version = version + 1, updated_at = now() where id = ${id}`);
-      await this.event(tx, ctx, id, 'issued', { lines: issued, complete: left === 0 });
-      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.issued', objectType: 'order', objectId: id, newValues: { number: o.number, lines: issued.length, complete: left === 0 }, ip });
+      await this.closeLocked(tx, ctx, o, reason, ip);
+      await tx.execute(sql`update order_requests set status = 'withdrawn', decided_at = now() where order_id = ${id} and kind = 'close' and status = 'pending'`);
+      return { state: 'closed' as const };
     });
+  }
+
+  async decideClose(ctx: AuthContext, id: string, approve: boolean, note: string | null, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const o = await this.lockOrder(tx, ctx, id);
+      const { rows } = await tx.execute<{ id: string; reason: string }>(sql`
+        select id, reason from order_requests where order_id = ${id} and kind = 'close' and status = 'pending' for update`);
+      if (!rows[0]) throw orderConflict('Запрос уже рассмотрен');
+      if (approve) {
+        await this.closePlan(tx, o);
+        await this.closeLocked(tx, ctx, o, rows[0].reason, ip);
+      }
+      await tx.execute(sql`
+        update order_requests set status = ${approve ? 'approved' : 'rejected'}, decided_at = now(), decided_by = ${ctx.user.id}, decision_note = ${note}
+         where id = ${rows[0].id}`);
+      await this.event(tx, ctx, id, 'close_decided', { approve, note });
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.close_decided', objectType: 'order', objectId: id, newValues: { approve }, reason: note ?? undefined, ip });
+    });
+  }
+
+  /** Можно ли закрыть по факту и нужно ли решение главного менеджера (У9-26). */
+  private async closePlan(tx: Tx, o: { id: string; status: OrderStatus; workshop_at: Date | null }) {
+    if (o.status !== 'partially_issued') throw Errors.badRequest('«Закрыть по факту» — только для частично выданного заказа');
+    const lines = await this.linesOf(tx, o.id);
+    if (lines.some((l) => l.batch_sheets > 0)) throw Errors.badRequest('Заказ с готовыми листами со склада выдаётся только целиком');
+    await this.noActiveWaybill(tx, o.id);
+    const issued = lines.filter((l) => l.state === 'issued').reduce((s, l) => s + Number(l.sum), 0);
+    const { rows } = await tx.execute<{ paid: string }>(sql`select coalesce(sum(amount), 0)::bigint as paid from payment_allocations where order_id = ${o.id}`);
+    const overpaid = Number(rows[0]!.paid) > issued;
+    const workshop = Boolean(o.workshop_at);
+    return { needsApproval: workshop || overpaid, workshop, overpaid };
+  }
+
+  /**
+   * Закрытие по факту: невыданные позиции отменяются, резерв снимается, сумма — по выданному;
+   * нарезанные невыданные листы — партией на склад готовых листов (Л-7); переплата — по Ф8-10.
+   */
+  private async closeLocked(tx: Tx, ctx: AuthContext, o: { id: string; number: string; total: number }, reason: string, ip: string | null) {
+    const lines = (await this.linesOf(tx, o.id)).filter((l) => l.state === 'open');
+    await this.stock.lockGroups(tx, lines.map((l) => ({ productId: l.product_id, formatId: l.format_id })));
+    const stocked: string[] = [];
+    for (const l of lines) {
+      const cutLine = l.kind === 'sheets' || Boolean(l.sheet_width_cm);
+      const f = cutLine ? await this.factLine(tx, o.id, l.id) : null;
+      const made = f && f.actual_sheets ? f.actual_sheets - f.batch_sheets : 0;
+      // Листы уже нарезаны: они не исчезают, а приходят на склад готовых листов (Л-7).
+      if (f && made > 0 && f.actual_kg) stocked.push(await this.surplusBatch(tx, ctx, o.id, f, made, 'closed'));
+      await tx.execute(sql`update order_lines set state = 'cancelled' where id = ${l.id}`);
+      await this.releaseBatches(tx, ctx, l.id);
+      if (!l.reservation_id) continue;
+      if (l.kind === 'sheets') {
+        await tx.execute(sql`update reservations set close_reason = ${`Закрыт по факту ${o.number}`} where id = ${l.reservation_id}`);
+        await this.stock.recomputeLineHolds(tx, ctx, [l.id]);
+      } else {
+        await this.stock.releaseIn(tx, ctx, l.reservation_id, `Закрыт по факту ${o.number}`);
+      }
+    }
+    const { rows: t } = await tx.execute<{ total: number }>(sql`select coalesce(sum(sum), 0)::bigint as total from order_lines where order_id = ${o.id} and state = 'issued'`);
+    const total = Number(t[0]!.total);
+    await tx.execute(sql`
+      update orders set status = 'closed', total = ${total}, closed_at = now(), closed_by = ${ctx.user.id}, close_reason = ${reason},
+             version = version + 1, updated_at = now() where id = ${o.id}`);
+    await tx.execute(sql`update order_requests set status = 'withdrawn', decided_at = now() where order_id = ${o.id} and kind <> 'close' and status = 'pending'`);
+    await this.event(tx, ctx, o.id, 'closed', { byFact: true, reason, totalBefore: Number(o.total), total, stocked });
+    // Переплата возвращается на счёт клиента и гасит самые старые долги или остаётся авансом (Ф8-10).
+    await this.finance.settleOrder(tx, ctx.user.id, o.id, `Закрыт по факту ${o.number}`);
+    await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.closed', objectType: 'order', objectId: o.id, oldValues: { total: Number(o.total) }, newValues: { number: o.number, total, byFact: true, stocked }, reason, ip });
   }
 
   // ---------- Чтение ----------
@@ -1238,6 +1351,17 @@ export class OrdersService {
     const { rows: batchRows } = await this.pool.query(`select id, number, sheets, status, reserved_line_id from sheet_batches where reserved_line_id = any($1::uuid[]) order by number`, [visible.map((l) => l.id)]);
     const money = await this.finance.orderMoney(id);
     const { rows: creditReq } = await this.pool.query(`select 1 from order_requests where order_id = $1 and kind = 'credit' and status = 'pending'`, [id]);
+    const { rows: closeReq } = await this.pool.query(
+      `select q.id, q.reason, q.requested_at, u.full_name as by_name from order_requests q left join users u on u.id = q.requested_by
+        where q.order_id = $1 and q.kind = 'close' and q.status = 'pending'`,
+      [id],
+    );
+    const { rows: wbs } = await this.pool.query(
+      `select distinct w.id, w.number, w.status, w.created_at, w.issued_at from waybill_lines wl join waybills w on w.id = wl.waybill_id
+        where wl.order_id = $1 order by w.created_at`,
+      [id],
+    );
+    const inWaybill = (await this.activeWaybillLines(null, id)).map((r) => r.line_id);
     const lineViews: OrderLineView[] = visible.map((l) => {
       const us = units.filter((u) => u.res === l.reservation_id).map((u) => ({ id: u.id, number: u.number, weightKg: kg(u.kg)!, state: u.state }));
       const unitsKg = us.reduce((s, u) => s + kgToTenths(u.weightKg), 0);
@@ -1332,9 +1456,14 @@ export class OrdersService {
       lines: lineViews,
       events: events.map((e): OrderEventView => ({ id: String(e.id), at: e.at.toISOString(), by: e.by_name, type: e.type, data: e.data })),
       changeRequest: req[0] ? { id: req[0].id, reason: req[0].reason, by: req[0].by_name, at: req[0].requested_at.toISOString() } : null,
+      closeRequest: closeReq[0] ? { id: closeReq[0].id, reason: closeReq[0].reason, by: closeReq[0].by_name, at: closeReq[0].requested_at.toISOString() } : null,
+      closedAt: o.closed_at?.toISOString() ?? null,
+      closeReason: o.close_reason,
+      waybills: wbs.map((w) => ({ id: w.id, number: w.number, status: w.status, createdAt: w.created_at.toISOString(), issuedAt: w.issued_at?.toISOString() ?? null })),
+      inWaybill,
       can: {
-        edit: mine && (status === 'placed' || status === 'ready') && !issuedAny && !o.workshop_at,
-        cancel: mine && (status === 'placed' || status === 'ready' || status === 'in_workshop') && !issuedAny && (all || (!o.workshop_at && status !== 'in_workshop')),
+        edit: mine && (status === 'placed' || status === 'ready') && !issuedAny && !o.workshop_at && inWaybill.length === 0,
+        cancel: mine && (status === 'placed' || status === 'ready' || status === 'in_workshop') && !issuedAny && inWaybill.length === 0 && (all || (!o.workshop_at && status !== 'in_workshop')),
         toWorkshop: mine && status === 'placed' && sheetsOpen && (o.approval === 'none' || o.approval === 'approved'),
         returnFromWorkshop: all && status === 'in_workshop' && !anyCut,
         resolveFact: canWeigh && (status === 'in_workshop' || status === 'ready'),
@@ -1344,6 +1473,14 @@ export class OrdersService {
         decide: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide'),
         issue: hasPermission(ctx.user, 'issue.goods') && (status === 'ready' || status === 'partially_issued'),
         extend: hasPermission(ctx.user, 'approvals.decide') && reserveUntil !== null,
+        waybill:
+          mine &&
+          (status === 'ready' || status === 'partially_issued') &&
+          (o.approval === 'none' || o.approval === 'approved') &&
+          lineViews.some((l) => l.state === 'open' && !inWaybill.includes(l.id) && ((l.kind !== 'sheets' && !l.sheetWidthCm) || l.factState === 'ok')),
+        closeByFact: mine && status === 'partially_issued' && !lineViews.some((l) => l.batchSheets > 0) && inWaybill.length === 0 && closeReq.length === 0,
+        closeNeedsApproval: !hasPermission(ctx.user, 'approvals.decide') && (Boolean(o.workshop_at) || money.paid > lineViews.filter((l) => l.state === 'issued').reduce((x, l) => x + l.sum, 0)),
+        decideClose: !opts.warehouse && hasPermission(ctx.user, 'approvals.decide') && closeReq.length > 0,
       },
     };
   }
@@ -1402,7 +1539,7 @@ export class OrdersService {
     return out;
   }
 
-  /** Склад: заказы, готовые к выдаче (без денег — склад видит товар и вес). */
+  /** Склад: заказы, готовые к выдаче (без денег — склад видит товар и вес); выдаются по накладной (У9-5). */
   async toIssue(ctx: AuthContext) {
     const { rows } = await this.pool.query(
       `select o.id, o.number, o.status, o.urgent, o.approval, c.name as client, m.full_name as manager, o.updated_at
@@ -1423,6 +1560,7 @@ export class OrdersService {
         // Ф8-2: склад сразу видит, разрешена ли выдача; деньги склад не видит.
         issueAllowed: view.money.issueAllowed,
         wholeOnly: view.lines.some((l) => l.batchSheets > 0),
+        inWaybill: view.inWaybill,
         lines: view.lines
           .filter((l) => l.state !== 'cancelled')
           .map((l) => ({

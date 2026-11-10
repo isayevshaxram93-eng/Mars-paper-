@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
-import { pricedProduct, sheetsLine, payAll } from './orders-helpers';
+import { TEST_DRIVER, issueByWaybill, pricedProduct, sheetsLine, payAll } from './orders-helpers';
 
 type G = { productId: string; formatId: string };
 
@@ -449,18 +449,23 @@ describe('заказы', () => {
     expect(v.lines[0]).toMatchObject({ weightKg: '520.0', sum: 5_200_000 });
     expect(v.events[0]).toMatchObject({ type: 'unit_swapped' });
     await payAll(agents.cashier, clientId); // Ф8-2: выдаётся оплаченное
-    // Частичная выдача: сначала рулон; одновременно двое — выдаётся один раз
+    // Частичная выдача по накладной (У9-5): сначала рулон; одновременно двое на складе — выдаётся один раз (T-34)
+    const wb = await mgr().post('/api/waybills').send({ lineIds: [rl.id], driver: TEST_DRIVER }).expect(201);
+    // После оформления накладной склад рулон не меняет (У9-19)
+    await wh().post(`/api/orders/${o.body.id}/lines/${rl.id}/swap`).send({ fromUnitId: c, toUnitId: a }).expect(409);
+    const wh2 = await loginAs(t.app, (await createUser(t.pool, 'warehouse')).login, PASSWORD);
     const [x, y] = await Promise.all([
-      wh().post(`/api/orders/${o.body.id}/issue`).send({ lineIds: [rl.id] }),
-      wh().post(`/api/orders/${o.body.id}/issue`).send({ lineIds: [rl.id] }),
+      wh().post(`/api/waybills/${wb.body.id}/issue`).send({ signedCopy: true }),
+      wh2.post(`/api/waybills/${wb.body.id}/issue`).send({ signedCopy: true }),
     ]);
     expect([x.status, y.status].sort()).toEqual([204, 409]);
     expect((await order(o.body.id)).status).toBe('partially_issued');
     expect((await gm().get(`/api/stock/units/${c}`)).body).toMatchObject({ state: 'issued', currentKg: '0.0' });
     expect((await gm().get(`/api/stock/units/${a}`)).body.state).toBe('free');
-    await wh().post(`/api/orders/${o.body.id}/issue`).send({ lineIds: [sl.id] }).expect(204);
+    expect((await issueByWaybill(mgr(), wh(), o.body.id, [sl.id])).status).toBe(204);
     v = await order(o.body.id);
-    expect(v.status).toBe('issued');
+    // Полная выдача сразу закрывает заказ (У9-8)
+    expect(v.status).toBe('closed');
     expect(v.lines[0].units).toEqual([expect.objectContaining({ id: c, weightKg: '520.0', state: 'issued' })]);
     await mgr().post(`/api/orders/${o.body.id}/cancel`).send({ reason: 'Поздно' }).expect(409);
     expect(b).toBeDefined();
@@ -515,7 +520,8 @@ describe('заказы', () => {
     expect((await a.post(`/api/orders/${w.id}/lines/${w.lineId}/fact`).send({ actualKg: '14.5', actualSheets: 100 })).status).toBe(can.fact ? 200 : 403);
     expect((await a.post(`/api/orders/${w.id}/extend`).send({ days: 3 })).status).toBe(can.decide ? 400 : 403); // в цеху срока нет
     expect((await a.get('/api/orders/issue')).status).toBe(can.issue ? 200 : 403);
-    expect((await a.post(`/api/orders/${w.id}/issue`).send({ lineIds: [w.lineId] })).status).toBe(can.issue ? (can.fact ? 204 : 409) : 403);
+    // «Выдано» — только склад (Р-06, У9-5); оформить накладную — по правам на заказ
+    expect((await a.post('/api/waybills/00000000-0000-4000-8000-000000000000/issue').send({ signedCopy: true })).status).toBe(can.issue ? 404 : 403);
   });
 
   it('много сотрудников одновременно оформляют заказы одного формата: резервы никогда не больше остатка', async () => {

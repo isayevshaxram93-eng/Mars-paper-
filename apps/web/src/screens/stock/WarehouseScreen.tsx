@@ -713,7 +713,9 @@ export function WarehouseScreen({ me, panel, setPanel }: { me: Me; panel: Wareho
     ...(hasPermission(me, 'issue.goods') || hasPermission(me, 'approvals.decide') ? (['issue'] as Tab[]) : []),
     ...(hasPermission(me, 'stock_adjust.enter') || hasPermission(me, 'stock_adjust.confirm') ? (['corrections'] as Tab[]) : []),
   ];
-  const [tab, setTab] = useState<Tab>(tabs[0] ?? 'receipts');
+  // #/warehouse?tab=issue — ссылка «К выдаче» из «Моих дел».
+  const wanted = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('tab') as Tab | null;
+  const [tab, setTab] = useState<Tab>(wanted && tabs.includes(wanted) ? wanted : (tabs[0] ?? 'receipts'));
   const receipts = useQuery({
     queryKey: ['receipts', 'all'],
     queryFn: async ({ signal }) => [...(await api.receipts('awaiting', signal)), ...(await api.receipts('done', signal))],

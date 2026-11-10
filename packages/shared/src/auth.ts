@@ -64,6 +64,13 @@ export const ERROR_CODES = [
   'CONFLICT',
   'BAD_REQUEST',
   'NOT_PAID',
+  // Шаг 9: накладные и документы
+  'SELF_CONFIRM',
+  'IN_WAYBILL',
+  'WHOLE_ONLY',
+  'NOT_READY',
+  'PDF_UNAVAILABLE',
+  'BACKUP_FAILED',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

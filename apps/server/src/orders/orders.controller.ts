@@ -75,7 +75,6 @@ const CreditDecideBody = z.object({ approve: z.boolean(), days: z.number().int()
 const BatchQuery = z.object({ productId: uuid.optional(), w: z.string().regex(/^\d{1,4}(\.\d)?$/).optional(), l: z.string().regex(/^\d{1,4}(\.\d)?$/).optional() });
 const ExtendBody = z.object({ days });
 const SwapBody = z.object({ fromUnitId: uuid, toUnitId: uuid });
-const IssueBody = z.object({ lineIds: z.array(uuid).min(1).max(MAX_LINES) });
 
 const lines = (ls: z.infer<typeof Line>[]): LineInput[] => ls;
 
@@ -226,11 +225,21 @@ export class OrdersController {
     await this.orders.swapUnit(ctx, id, lineId, b.fromUnitId, b.toUnitId, ip);
   }
 
-  @Post(':id/issue')
-  @RequirePermission('issue.goods')
+  // Выдача — только по накладной (У9-5): POST /api/waybills/:id/issue.
+
+  /** «Закрыть по факту» (У9-22, У9-26): менеджер — сам или запросом ГМ; ГМ и владелец — сразу. */
+  @Post(':id/close')
+  @RequirePermission('orders.all', 'orders.own')
+  async close(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    return this.orders.closeByFact(ctx, id, parseBody(ReasonOnly, body).reason, ip);
+  }
+
+  @Post(':id/close/decide')
+  @RequirePermission('approvals.decide')
   @HttpCode(204)
-  async issue(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
-    await this.orders.issue(ctx, id, parseBody(IssueBody, body).lineIds, ip);
+  async decideClose(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(DecideBody, body);
+    await this.orders.decideClose(ctx, id, b.approve, b.note, ip);
   }
 }
 

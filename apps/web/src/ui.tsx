@@ -20,6 +20,8 @@ export function errorText(t: TFunction, err: unknown): string {
       const kg = err.body.fields?.availableKg ?? '0';
       return t('errors.NOT_ENOUGH', { kg: new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(Number(kg)) });
     }
+    if (err.code === 'NOT_PAID' && err.body.fields?.orders) return t('errors.NOT_PAID_ORDERS', { orders: err.body.fields.orders });
+    if (err.code === 'NOT_PAID') return t('errors.NOT_PAID', { sum: new Intl.NumberFormat('ru-RU').format(Number(err.body.fields?.notPaid ?? 0)) });
     if (err.code === 'WEAK_PASSWORD' && err.body.message) {
       const key = `errors.weak.${err.body.message}`;
       const text = t(key);

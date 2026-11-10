@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
-import { pricedProduct, sheetsLine } from './orders-helpers';
+import { issueByWaybill, pricedProduct, sheetsLine } from './orders-helpers';
 
 type G = { productId: string; formatId: string };
 
@@ -59,8 +59,8 @@ describe('финансы', () => {
     who.post('/api/finance/payments').send({ clientId, amount, method, idempotencyKey: key });
   const money = async (id: string) => (await order(id)).money;
   async function issue(id: string, status: number, lineIds?: string[]) {
-    const v = await order(id);
-    const r = await wh().post(`/api/orders/${id}/issue`).send({ lineIds: lineIds ?? v.lines.filter((l: { state: string }) => l.state === 'open').map((l: { id: string }) => l.id) });
+    // Выдача — по накладной (У9-5): оформляет ГМ, «Выдано» — склад.
+    const r = await issueByWaybill(gm(), wh(), id, lineIds);
     expect(r.status, JSON.stringify(r.body)).toBe(status);
     return r;
   }

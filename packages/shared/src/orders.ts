@@ -254,6 +254,14 @@ export interface OrderView {
   events: OrderEventView[];
   /** Ожидающий запрос менеджера (изменение или отмена после передачи в цех, Р-09). */
   changeRequest: { id: string; reason: string; by: string | null; at: string } | null;
+  /** Запрос «Закрыть по факту» на решении главного менеджера (У9-22, У9-26). */
+  closeRequest: { id: string; reason: string; by: string | null; at: string } | null;
+  closedAt: string | null;
+  closeReason: string | null;
+  /** Накладные заказа (У9-5). */
+  waybills: Array<{ id: string; number: string; status: 'draft' | 'returned' | 'issued' | 'cancelled'; createdAt: string; issuedAt: string | null }>;
+  /** Позиции заказа в действующей накладной — их нельзя менять (У9-19). */
+  inWaybill: string[];
   can: {
     edit: boolean;
     cancel: boolean;
@@ -268,6 +276,12 @@ export interface OrderView {
     decide: boolean;
     issue: boolean;
     extend: boolean;
+    /** Оформить накладную (У9-5, У9-21). */
+    waybill: boolean;
+    /** «Закрыть по факту» (У9-22, У9-26): сразу или запросом главному менеджеру. */
+    closeByFact: boolean;
+    closeNeedsApproval: boolean;
+    decideClose: boolean;
   };
 }
 
@@ -289,7 +303,7 @@ export interface OrderRow {
 
 /** «Мои дела» главного менеджера (З6-1, З6-4): согласования, просроченные резервы, нехватка. */
 export interface OrdersAttention {
-  approvals: Array<{ orderId: string; number: string; clientName: string; managerName: string | null; kind: 'price' | 'change'; reason: string | null; total: number; at: string }>;
+  approvals: Array<{ orderId: string; number: string; clientName: string; managerName: string | null; kind: 'price' | 'change' | 'close'; reason: string | null; total: number; at: string }>;
   expired: Array<{ orderId: string; number: string; clientName: string; managerName: string | null; reserveUntil: string; reservedKg: string }>;
   shortages: Array<{ label: string; format: string; shortageKg: string; orders: Array<{ orderId: string; number: string; shortageKg: string }> }>;
   /** Менеджер: свои заказы с отказом в согласовании. */
