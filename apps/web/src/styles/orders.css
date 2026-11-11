@@ -500,3 +500,11 @@
   align-self: stretch;
   max-width: 480px;
 }
+
+/* Нехватка бумаги в форме заказа: предложение уменьшить количество — только по нажатию. */
+.shortage-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RAW_KG, payableSheetsKg, payableSheetsKgText, rawKgText, sheetsWeightKg, sheetsWeightRaw } from './catalog';
-import { allocateConsumption, reserveTenths, sheetCountWithin, splitProportional, sumByCount, sumByWeight, sumSheets, weightDeviation } from './orders';
+import { allocateConsumption, maxSheetsForTenths, reserveTenths, sheetCountWithin, splitProportional, sumByCount, sumByWeight, sumSheets, weightDeviation } from './orders';
 
 describe('расчёты заказа', () => {
   it('сумма по весу — целые сумы, половина вверх (Ц4-2, В-04)', () => {
@@ -100,5 +100,20 @@ describe('ВР-1…ВР-16: расчётный вес листов в целых
     expect(sumByWeight('800.0', 15_500)).toBe(12_400_000);
     expect(sumByWeight('312.4', 15_000)).toBe(4_686_000);
     expect(sumByWeight('312.4', 15_500)).toBe(4_842_200);
+  });
+});
+
+describe('нехватка бумаги в форме заказа: максимум листов из свободного остатка', () => {
+  it('свободно 183,7 кг, лист 62×100, 230 г — не больше 1288 листов', () => {
+    expect(maxSheetsForTenths('62', '100', 230, 1837)).toBe(1288);
+    // 1288 листов = 183,6688 кг ≤ 183,7; 1289 листов = 183,8114 кг > 183,7
+    expect(Number(sheetsWeightRaw('62', '100', 230, 1288))).toBeLessThanOrEqual(183.7e9);
+    expect(Number(sheetsWeightRaw('62', '100', 230, 1289))).toBeGreaterThan(183.7e9);
+    expect(reserveTenths(sheetsWeightKg('62', '100', 230, 1288))).toBeLessThanOrEqual(1837);
+  });
+  it('ровно 427,8 кг — ровно 3000 листов; нет свободной бумаги — 0', () => {
+    expect(maxSheetsForTenths('62', '100', 230, 4278)).toBe(3000);
+    expect(maxSheetsForTenths('62', '100', 230, 0)).toBe(0);
+    expect(maxSheetsForTenths('62', '100', 230, -5)).toBe(0);
   });
 });

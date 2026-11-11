@@ -1,4 +1,4 @@
-import { RAW_KG, payableSheetsKg, rawKgText } from './catalog';
+import { RAW_KG, payableSheetsKg, rawKgText, sheetsWeightRaw } from './catalog';
 import type { OrderMoney } from './finance';
 
 /**
@@ -94,6 +94,17 @@ export function sheetCountWithin(actual: number, ordered: number, tolerance: num
 /** Сумма позиции по штукам (пачки листов из Китая, Ц4-3). */
 export function sumByCount(count: number, price: number): number {
   return Number(BigInt(count) * BigInt(price));
+}
+
+/**
+ * Сколько листов можно изготовить из свободной бумаги (десятые доли кг) по **теоретическому** весу:
+ * наибольшее n, у которого точный вес n листов не больше свободного остатка. Правила веса и цены не меняет.
+ * Пример: свободно 183,7 кг, лист 62×100 см, 230 г/м² (0,1426 кг) → 1288 листов (183,6688 кг).
+ */
+export function maxSheetsForTenths(widthCm: string, lengthCm: string, gsm: number, availableTenths: number): number {
+  if (!Number.isSafeInteger(availableTenths) || availableTenths <= 0) return 0;
+  const perSheet = sheetsWeightRaw(widthCm, lengthCm, gsm, 1);
+  return Number((BigInt(availableTenths) * (RAW_KG / 10n)) / perSheet);
 }
 
 /** Теоретический вес «741.520» → резерв в десятых долях кг, половина — вверх (741,5 кг). */

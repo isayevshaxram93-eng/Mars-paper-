@@ -3,7 +3,11 @@ import {
   DEFAULT_RESERVE_DAYS,
   ORDER_RESERVE_DAYS,
   hasPermission,
+  kgToTenths,
+  maxSheetsForTenths,
   payableSheetsKgText,
+  reserveTenths,
+  tenthsToKg,
   sheetsWeightKg,
   sheetsWeightRaw,
   sumSheets,
@@ -87,6 +91,8 @@ interface Calc {
   needsApproval: boolean;
   problem: string | null;
   available: string | null;
+  /** Нехватка бумаги под листы: свободно, нужно и сколько листов можно изготовить из свободной бумаги. */
+  shortage: { freeKg: string; needKg: string; maxSheets: number } | null;
 }
 
 function calc(d: Draft, products: CatalogProduct[], rows: StockRow[], own: Set<string>, t: (k: string, o?: Record<string, unknown>) => string): Calc {
@@ -97,7 +103,7 @@ function calc(d: Draft, products: CatalogProduct[], rows: StockRow[], own: Set<s
   const withCut = d.category === 'roll_paper' && (d.kind === 'sheets' || (d.kind === 'rolls' && d.cut));
   const price: PriceInfo | null = base && withCut ? (base.cut ? { ...base, ...base.cut } : null) : base;
   const row = rows.find((r) => r.productId === d.productId && r.formatId === d.formatId);
-  const out: Calc = { product, price, row, weightKg: null, payableKg: null, approx: false, unitPrice: null, sum: null, needsApproval: false, problem: null, available: null };
+  const out: Calc = { product, price, row, weightKg: null, payableKg: null, approx: false, unitPrice: null, sum: null, needsApproval: false, problem: null, available: null, shortage: null };
   if (!product || !format) return out;
   if (!price) return { ...out, problem: base && withCut ? t('orders.form.noCutPrice') : t('orders.form.noPrice') };
   const discount = d.discount.trim() ? int(d.discount) : 0;
@@ -439,6 +445,14 @@ function LineEditor({
           {c.problem}
         </p>
       )}
+      {c.shortage && c.shortage.maxSheets > 0 && (
+        <div className="shortage-fix">
+          <button type="button" className="btn sm" onClick={() => set({ sheets: String(c.shortage!.maxSheets) })}>
+            {t('orders.form.reduceTo', { n: fmtSum(c.shortage.maxSheets) })}
+          </button>
+          <span className="muted small">{t('orders.form.reduceHint')}</span>
+        </div>
+      )}
       {c.price && (
         <div className="calc">
           {d.kind === 'sheets' && (
@@ -614,6 +628,55 @@ function FormBody({
     const k = sheetKey(d);
     const first = k ? lines.findIndex((x) => sheetKey(x) === k) : i;
     return first < i ? { ...c, sum: null, payableKg: null, problem: t('orders.form.duplicateLine', { n: first + 1 }) } : c;
+  });
+  // Нехватка бумаги — сразу, до «Сохранить» (тот же расчёт, что у сервера): свободно = свободные рулоны + в резке −
+  // резервы ВСЕХ заказов. При изменении заказа его собственные резервы возвращаются (сервер снимает их перед новым
+  // резервом). Целые рулоны этого формата в форме берут бумагу первыми, листы — по порядку позиций.
+  // Окончательная проверка остаётся на сервере при сохранении (двойная продажа невозможна).
+  const pool = new Map<string, number>();
+  const tenths = (kg: string | null | undefined) => (kg ? kgToTenths(Number(kg).toFixed(1)) : 0);
+  const freeFor = (productId: string, formatId: string) => {
+    const k = `${productId}|${formatId}`;
+    if (!pool.has(k)) {
+      const row = rows.find((r) => r.productId === productId && r.formatId === formatId);
+      let free = tenths(row?.availableForSheetsKg);
+      for (const l of order?.lines ?? []) {
+        if (l.state !== 'open' || l.productId !== productId || l.formatId !== formatId) continue;
+        if (l.kind === 'sheets') free += tenths(l.reservedKg);
+        else if (l.kind === 'rolls') free += l.units.filter((u) => u.state === 'reserved').reduce((s, u) => s + tenths(u.weightKg), 0);
+      }
+      lines.forEach((x, i) => {
+        if (x.kind === 'rolls' && x.productId === productId && x.formatId === formatId) free -= tenths(calcs[i]!.weightKg);
+      });
+      pool.set(k, free);
+    }
+    return k;
+  };
+  const batchSheetsOf = (d: Draft) => {
+    if (!d.batchIds.length) return 0;
+    const offer = qc.getQueryData<Array<{ id: string; sheets: number }>>(['batchOffer', d.productId, size(d.width), size(d.length)]) ?? [];
+    const own = order?.lines.find((l) => l.id === d.id)?.batches ?? [];
+    return [...offer, ...own].filter((b, j, all) => d.batchIds.includes(b.id) && all.findIndex((x) => x.id === b.id) === j).reduce((s, b) => s + b.sheets, 0);
+  };
+  lines.forEach((d, i) => {
+    const c = calcs[i]!;
+    const w = size(d.width);
+    const l = size(d.length);
+    const n = int(d.sheets);
+    const gsm = c.product?.densityGsm;
+    if (d.kind !== 'sheets' || c.problem || !w || !l || !n || !gsm) return;
+    const k = freeFor(d.productId, d.formatId);
+    const free = pool.get(k)!;
+    const fromStock = Math.min(batchSheetsOf(d), n);
+    const need = n > fromStock ? reserveTenths(sheetsWeightKg(w, l, gsm, n - fromStock)) : 0;
+    c.available = tenthsToKg(Math.max(free, 0));
+    if (need > free) {
+      const maxSheets = maxSheetsForTenths(w, l, gsm, free) + fromStock;
+      c.shortage = { freeKg: tenthsToKg(Math.max(free, 0)), needKg: tenthsToKg(need), maxSheets };
+      c.problem = maxSheets > 0
+        ? t('orders.form.shortage', { need: fmtKg(tenthsToKg(need)), free: fmtKg(tenthsToKg(Math.max(free, 0))), max: fmtSum(maxSheets) })
+        : t('orders.form.shortageNone', { need: fmtKg(tenthsToKg(need)) });
+    } else pool.set(k, free - need);
   });
   const manager = !hasPermission(me, 'approvals.decide');
   const set = (k: string, patch: Partial<Draft>) => setLines((ls) => ls.map((l) => (l.key === k ? { ...l, ...patch } : l)));
