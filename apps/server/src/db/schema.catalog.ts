@@ -151,8 +151,19 @@ export const priceEntries = pgTable(
     batchId: uuid('batch_id').references(() => priceBatches.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: uuid('created_by').references(() => users.id),
+    /** Цена с резкой (ВР-4, docs/20): своя цена, скидка и минимум; null — не задана, листы не продаются. */
+    cutPrice: numeric('cut_price', { precision: 14, scale: 2 }),
+    cutMaxDiscount: numeric('cut_max_discount', { precision: 14, scale: 2 }),
+    cutMinPrice: numeric('cut_min_price', { precision: 14, scale: 2 }),
   },
   (t) => [
+    check(
+      'price_entries_cut_check',
+      sql`(${t.cutPrice} is null and ${t.cutMaxDiscount} is null and ${t.cutMinPrice} is null)
+       or (${t.cutPrice} > 0 and ${t.cutPrice} = trunc(${t.cutPrice}) and ${t.cutMaxDiscount} is not null
+           and ${t.cutMaxDiscount} >= 0 and ${t.cutMaxDiscount} = trunc(${t.cutMaxDiscount}) and ${t.cutMaxDiscount} < ${t.cutPrice}
+           and (${t.cutMinPrice} is null or (${t.cutMinPrice} > 0 and ${t.cutMinPrice} = trunc(${t.cutMinPrice}) and ${t.cutMinPrice} <= ${t.cutPrice})))`,
+    ),
     index('price_entries_item_idx').on(t.productId, t.formatId, t.id),
     check('price_entries_currency_check', sql`${t.currency} = 'UZS'`),
     check(

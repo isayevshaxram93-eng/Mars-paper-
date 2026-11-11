@@ -1,4 +1,4 @@
-import { BILLED_KG, billedWeightRaw } from './catalog';
+import { RAW_KG, payableSheetsKg, rawKgText } from './catalog';
 import type { OrderMoney } from './finance';
 
 /**
@@ -52,35 +52,38 @@ export function sumByWeight(kg: string, pricePerKg: number): number {
 }
 
 /**
- * Сумма позиции «листы» (Л-1, docs/17): точный теоретический вес × 1,0075 × цена за кг.
- * Округляется один раз — до целого сума, половина вверх (Ц4-2). Промежуточные значения не округляются.
- * theoreticalRaw — из sheetsWeightRaw (единицы 10⁻⁹ кг).
+ * Сумма позиции «листы» (ВР-2, ВР-3, docs/20): вес к оплате в целых кг × цена за кг (с резкой).
+ * Вес округляется один раз до целого кг; цена — целые сумы, поэтому сумма — целая без второго округления.
+ * theoreticalRaw — из sheetsWeightRaw (единицы 10⁻⁹ кг) по принятому количеству листов.
  */
 export function sumSheets(theoreticalRaw: bigint, pricePerKg: number): number {
   if (!Number.isSafeInteger(pricePerKg) || pricePerKg < 0) throw new Error('Цена — целое число сумов');
-  return Number(divRound(billedWeightRaw(theoreticalRaw) * BigInt(pricePerKg), BILLED_KG));
+  return Number(payableSheetsKg(theoreticalRaw) * BigInt(pricePerKg));
 }
 
-/** Допуск веса готовых листов к весу к оплате: ±2 кг включительно (Л-5). */
+/** Допуск веса готовых листов к точному теоретическому весу: ±2 кг включительно (Л-5, ВР-9). */
 export const SHEET_WEIGHT_TOLERANCE_KG = 2;
-/** Порог по количеству листов по умолчанию: ±100 включительно (Л-6); меняется в настройках. */
+/** Порог по количеству листов по умолчанию: ±100 включительно (Л-6, ВР-11); меняется в настройках. */
 export const DEFAULT_SHEET_COUNT_TOLERANCE = 100;
 export const MAX_SHEET_COUNT_TOLERANCE = 100_000;
 
 /**
- * Отклонение веса резчика от веса к оплате (Л-5) в десятых долях кг, точно:
- * знак «+» — листы тяжелее расчёта. В допуске, если |разница| ≤ 2 кг.
+ * Отклонение веса резчика от **точного** теоретического веса изготовленного количества (ВР-9), точно:
+ * «+» — листы тяжелее расчёта. В допуске, если |разница| ≤ 2 кг. Процент — к теоретическому весу,
+ * два знака. Вес резчика — только контроль, на сумму не влияет (ВР-2).
  */
-export function weightDeviation(actualTenths: number, theoreticalRaw: bigint): { diffKg: string; within: boolean } {
-  // 0,1 кг = 10¹² единиц веса к оплате.
-  const diff = BigInt(actualTenths) * (BILLED_KG / 10n) - billedWeightRaw(theoreticalRaw);
+export function weightDeviation(actualTenths: number, theoreticalRaw: bigint): { diffKg: string; within: boolean; percent: string } {
+  // 0,1 кг = 10⁸ единиц точного веса.
+  const diff = BigInt(actualTenths) * (RAW_KG / 10n) - theoreticalRaw;
   const abs = diff < 0n ? -diff : diff;
-  const within = abs <= BigInt(SHEET_WEIGHT_TOLERANCE_KG) * BILLED_KG;
-  // Показ — до 0,001 кг, половина вверх по модулю.
-  const unit = BILLED_KG / 1000n;
-  const g = abs / unit + ((abs % unit) * 2n >= unit ? 1n : 0n);
-  const s = g.toString().padStart(4, '0');
-  return { diffKg: `${diff < 0n && g > 0n ? '-' : ''}${s.slice(0, -3)}.${s.slice(-3)}`, within };
+  const within = abs <= BigInt(SHEET_WEIGHT_TOLERANCE_KG) * RAW_KG;
+  let percent = '0.00';
+  if (theoreticalRaw > 0n) {
+    const hund = (abs * 10_000n) / theoreticalRaw + (((abs * 10_000n) % theoreticalRaw) * 2n >= theoreticalRaw ? 1n : 0n);
+    const s = hund.toString().padStart(3, '0');
+    percent = `${diff < 0n && hund > 0n ? '-' : ''}${s.slice(0, -2)}.${s.slice(-2)}`;
+  }
+  return { diffKg: rawKgText(diff), within, percent };
 }
 
 /** В допуске ли количество листов (Л-6): |факт − заказано| ≤ порог. */
@@ -141,9 +144,29 @@ export function allocateConsumption(consumed: number, needs: number[]): { shares
 export const FACT_STATES = ['none', 'weight_recheck', 'weight_confirm', 'count_agree', 'ok'] as const;
 export type FactState = (typeof FACT_STATES)[number];
 
+export interface SheetMeasurementView {
+  id: string;
+  kind: 'fact' | 'recheck' | 'recut' | 'confirm';
+  attempt: number;
+  sheets: number | null;
+  actualKg: string | null;
+  theoreticalKg: string | null;
+  diffKg: string | null;
+  diffPercent: string | null;
+  within: boolean | null;
+  units: string[];
+  cutter: string | null;
+  by: string | null;
+  reason: string | null;
+  at: string;
+}
+
 export interface FactResult {
   state: FactState;
+  /** Отклонение от точного теоретического веса изготовленного количества, кг и % (ВР-9). */
   diffKg: string;
+  percent: string;
+  /** Вес к оплате (целые кг для листов). */
   billedKg: string;
 }
 
@@ -160,6 +183,11 @@ export interface SheetBatchView {
   orderNumber: string;
   cutter: string | null;
   createdAt: string;
+  /** Точный теоретический вес партии; к оплате — целые кг (ВР-12). */
+  exactKg: string;
+  payableKg: string;
+  /** Фактический вес партии — только контроль (ВР-12). */
+  weightKg: string | null;
 }
 
 // ---------- Ответы сервера ----------
@@ -197,6 +225,17 @@ export interface OrderLineView {
   /** Вес к оплате для фактического количества и отклонение веса резчика от него (Л-5). */
   factBilledKg: string | null;
   deviationKg: string | null;
+  /** Отклонение веса резчика в % к точному теоретическому весу (ВР-9). */
+  deviationPercent: string | null;
+  /** Точный теоретический вес принятого количества, кг (без округления, ВР-3). */
+  exactKg: string | null;
+  /** Вид продажи (ВР-4): без резки, с резкой, пачки. */
+  priceKind: 'plain' | 'cut' | 'pack';
+  /** История измерений резчика и подтверждений (ВР-10). */
+  measurements: SheetMeasurementView[];
+  /** Учёт рулона по позиции (ВР-13): расход и расчётная разница «расход − вес листов». */
+  consumedKg: string | null;
+  controlDiffKg: string | null;
   weighedAt: string | null;
   weighedBy: string | null;
   /** Вес для суммы: вес к оплате листов (Л-1) или вес рулонов (Л-2). */
@@ -258,6 +297,9 @@ export interface OrderView {
   closeRequest: { id: string; reason: string; by: string | null; at: string } | null;
   closedAt: string | null;
   closeReason: string | null;
+  /** Правило расчёта (ВР-16): v1 — прежнее с +0,75 %, v2 — новое. */
+  pricingRule: 'v1' | 'v2';
+  pricingReviewed: { at: string; by: string | null; note: string | null } | null;
   /** Накладные заказа (У9-5). */
   waybills: Array<{ id: string; number: string; status: 'draft' | 'returned' | 'issued' | 'cancelled'; createdAt: string; issuedAt: string | null }>;
   /** Позиции заказа в действующей накладной — их нельзя менять (У9-19). */
@@ -284,6 +326,8 @@ export interface OrderView {
     closeByFact: boolean;
     closeNeedsApproval: boolean;
     decideClose: boolean;
+    /** ГМ отмечает проверку заказа прежнего правила (ВР-16). */
+    reviewPricing: boolean;
   };
 }
 
@@ -310,6 +354,8 @@ export interface OrdersAttention {
   shortages: Array<{ label: string; format: string; shortageKg: string; orders: Array<{ orderId: string; number: string; shortageKg: string }> }>;
   /** Менеджер: свои заказы с отказом в согласовании. */
   rejected: number;
+  /** ГМ: заказы прежнего правила +0,75 %, оставшиеся без пересчёта (ВР-16). */
+  legacy: Array<{ orderId: string; number: string; clientName: string; status: string; total: number; reason: 'paid' | 'issued' | 'closed' }>;
 }
 
 /** Позиция «Передан в цех» для экрана резчика (З6-3). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billedWeightKg, sheetsWeightKg, sheetsWeightRaw } from './catalog';
+import { RAW_KG, payableSheetsKg, payableSheetsKgText, rawKgText, sheetsWeightKg, sheetsWeightRaw } from './catalog';
 import { allocateConsumption, reserveTenths, sheetCountWithin, splitProportional, sumByCount, sumByWeight, sumSheets, weightDeviation } from './orders';
 
 describe('расчёты заказа', () => {
@@ -38,54 +38,67 @@ describe('расчёты заказа', () => {
   });
 });
 
-describe('Л-1: вес к оплате и сумма листов (docs/17)', () => {
-  it('62×104 см, 230 г/м², 5000 листов = 741,52 кг до поправки', () => {
-    const raw = sheetsWeightRaw('62', '104', 230, 5000);
-    expect(raw).toBe(741_520_000_000n);
+describe('ВР-1…ВР-16: расчётный вес листов в целых кг, без +0,75 % (docs/20)', () => {
+  it('1. 62×100 см, 230 г/м², 3000 листов = 427,8 кг точно', () => {
+    const raw = sheetsWeightRaw('62', '100', 230, 3000);
+    expect(raw).toBe(427_800_000_000n);
+    expect(rawKgText(raw)).toBe('427.800');
     expect(sheetsWeightKg('62', '104', 230, 5000)).toBe('741.520');
   });
-  it('поправка +0,75 % применяется один раз: 150 кг → 151,125 кг', () => {
-    // 150 кг: 100×100 см, 150 г/м², 1000 листов = 1 м² × 0,15 кг × 1000.
-    const raw = sheetsWeightRaw('100', '100', 150, 1000);
-    expect(billedWeightKg(raw)).toBe('151.125');
-    expect(billedWeightKg(sheetsWeightRaw('62', '104', 230, 5000))).toBe('747.081'); // 747,0814
+  it('2. округление до целого кг: 427,2→427; 427,5→428; 427,8→428; 428,2→428; 428,5→429', () => {
+    const kg = (tenthsKg: number) => payableSheetsKg(BigInt(tenthsKg) * (RAW_KG / 10n));
+    expect([4272, 4275, 4278, 4282, 4285].map((x) => Number(kg(x)))).toEqual([427, 428, 428, 428, 429]);
+    expect(payableSheetsKg(sheetsWeightRaw('62', '100', 230, 3000))).toBe(428n);
+    expect(payableSheetsKgText(sheetsWeightRaw('62', '100', 230, 3000))).toBe('428.000');
+    // Граница 0,5 кг точно: 499 999 999 единиц — вниз, 500 000 000 — вверх
+    expect(payableSheetsKg(427_499_999_999n)).toBe(427n);
+    expect(payableSheetsKg(427_500_000_000n)).toBe(428n);
   });
-  it('сумма округляется один раз до сума от точного веса', () => {
-    const raw = sheetsWeightRaw('100', '100', 150, 1000);
-    expect(sumSheets(raw, 10_000)).toBe(1_511_250);
-    // 741,52 × 1,0075 × 14 700 = 10 982 096,58 → 10 982 097
-    expect(sumSheets(sheetsWeightRaw('62', '104', 230, 5000), 14_700)).toBe(10_982_097);
-    // 0,1809867 кг × 1,0075 × 3 = 0,547… → 1 (половина вверх)
-    expect(sumSheets(sheetsWeightRaw('61', '86', 115, 3), 3)).toBe(1);
+  it('3–4. стоимость 428 × 15 500 = 6 634 000 сум; поправки +0,75 % нет', () => {
+    const raw = sheetsWeightRaw('62', '100', 230, 3000);
+    expect(sumSheets(raw, 15_500)).toBe(6_634_000);
+    expect(sumSheets(raw, 15_000)).toBe(6_420_000); // Z-000001 по цене оформления
+    expect(sumSheets(sheetsWeightRaw('100', '100', 150, 1000), 10_000)).toBe(1_500_000); // 150 кг, а не 151,125
   });
-  it('несколько заказов на один рулон: поправка у каждого своя, без двойного начисления', () => {
-    const a = sheetsWeightRaw('100', '100', 150, 1000);
-    const b = sheetsWeightRaw('100', '100', 200, 1000);
-    expect([billedWeightKg(a), billedWeightKg(b), billedWeightKg(a)]).toEqual(['151.125', '201.500', '151.125']);
-    // Сумма по заказам = поправка к общему весу (поправка линейна, не накапливается).
-    expect(billedWeightKg(a + b + a)).toBe('503.750');
+  it('5–7. вес резчика — только контроль: 429 кг в допуске, 435 кг — предупреждение; допуск ±2 кг включительно', () => {
+    const raw = sheetsWeightRaw('62', '100', 230, 3000); // 427,8
+    expect(weightDeviation(4290, raw)).toEqual({ diffKg: '1.200', within: true, percent: '0.28' });
+    expect(weightDeviation(4350, raw)).toEqual({ diffKg: '7.200', within: false, percent: '1.68' });
+    expect(weightDeviation(4298, raw).within).toBe(true); // +2,0
+    expect(weightDeviation(4299, raw).within).toBe(false); // +2,1
+    expect(weightDeviation(4258, raw)).toMatchObject({ diffKg: '-2.000', within: true });
+    expect(weightDeviation(4257, raw)).toMatchObject({ diffKg: '-2.100', within: false, percent: '-0.49' });
   });
-  it('целый рулон 800 кг оплачивается как 800 кг, а не 806', () => {
-    expect(sumByWeight('800.0', 10_000)).toBe(8_000_000);
+  it('8. допуск количества ±100 включительно (Л-6, ВР-11)', () => {
+    expect(sheetCountWithin(3100, 3000, 100)).toBe(true);
+    expect(sheetCountWithin(2900, 3000, 100)).toBe(true);
+    expect(sheetCountWithin(3101, 3000, 100)).toBe(false);
+    expect(sheetCountWithin(2899, 3000, 100)).toBe(false);
   });
-  it('допуск веса ±2 кг включительно (Л-5)', () => {
-    const raw = sheetsWeightRaw('100', '100', 150, 1000); // к оплате 151,125
-    expect(weightDeviation(1531, raw)).toEqual({ diffKg: '1.975', within: true });
-    expect(weightDeviation(1491, raw)).toEqual({ diffKg: '-2.025', within: false });
-    const exact = sheetsWeightRaw('100', '100', 200, 1000); // 201,5
-    expect(weightDeviation(2035, exact)).toEqual({ diffKg: '2.000', within: true });
-    expect(weightDeviation(1995, exact)).toEqual({ diffKg: '-2.000', within: true });
-    expect(weightDeviation(2036, exact).within).toBe(false);
+  it('9–13. пересчёт по принятому количеству: 3080, 2920, 3250 и 3000', () => {
+    const sum = (n: number) => sumSheets(sheetsWeightRaw('62', '100', 230, n), 15_500);
+    expect(payableSheetsKg(sheetsWeightRaw('62', '100', 230, 3080))).toBe(439n); // 439,208
+    expect(sum(3080)).toBe(6_804_500);
+    expect(payableSheetsKg(sheetsWeightRaw('62', '100', 230, 2920))).toBe(416n); // 416,392
+    expect(sum(2920)).toBe(6_448_000);
+    expect(payableSheetsKg(sheetsWeightRaw('62', '100', 230, 3250))).toBe(463n); // 463,45
+    expect(sum(3250)).toBe(7_176_500);
+    expect(sum(3000)).toBe(6_634_000);
   });
-  it('допуск количества ±100 включительно (Л-6)', () => {
-    expect(sheetCountWithin(5100, 5000, 100)).toBe(true);
-    expect(sheetCountWithin(4900, 5000, 100)).toBe(true);
-    expect(sheetCountWithin(5101, 5000, 100)).toBe(false);
-    expect(sheetCountWithin(4899, 5000, 100)).toBe(false);
+  it('15. смешанный заказ: сначала сумма количества, одно округление (200 + 310 = 510 листов → 73 кг)', () => {
+    const once = payableSheetsKg(sheetsWeightRaw('62', '100', 230, 510)); // 72,726
+    const twice = payableSheetsKg(sheetsWeightRaw('62', '100', 230, 200)) + payableSheetsKg(sheetsWeightRaw('62', '100', 230, 310)); // 29 + 44
+    expect(once).toBe(73n);
+    expect(twice).toBe(73n);
+    expect(sumSheets(sheetsWeightRaw('62', '100', 230, 510), 15_500)).toBe(1_131_500);
+    // Двойное округление дало бы другой результат: 3 × (0,4 кг) = 0 кг вместо 1 кг
+    expect(payableSheetsKg(sheetsWeightRaw('100', '100', 100, 12))).toBe(1n); // 1,2 кг
+    expect(payableSheetsKg(sheetsWeightRaw('100', '100', 100, 4)) * 3n).toBe(0n);
   });
-  it('пересчёт по фактическому количеству: 5080 и 4920 листов', () => {
-    const p = 14_700;
-    expect(sumSheets(sheetsWeightRaw('62', '104', 230, 5080), p)).toBe(11_157_810); // 753,38432 кг × 1,0075 × 14 700 = 11 157 810,13
-    expect(sumSheets(sheetsWeightRaw('62', '104', 230, 4920), p)).toBe(10_806_383);
+  it('18–19. целый рулон — точный вес 0,1 кг (ВР-15): 800 и 312,4 кг по обеим ценам', () => {
+    expect(sumByWeight('800.0', 15_000)).toBe(12_000_000);
+    expect(sumByWeight('800.0', 15_500)).toBe(12_400_000);
+    expect(sumByWeight('312.4', 15_000)).toBe(4_686_000);
+    expect(sumByWeight('312.4', 15_500)).toBe(4_842_200);
   });
 });

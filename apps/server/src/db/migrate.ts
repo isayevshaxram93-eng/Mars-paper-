@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { loadEnv } from '../config/env';
 import { createDb, createPool } from './client';
+import { repriceLegacyOrders } from './reprice';
 
 /**
  * Применяет миграции базы данных по порядку. Миграции выполняются
@@ -12,7 +13,11 @@ import { createDb, createPool } from './client';
 export async function runMigrations(connectionString: string): Promise<void> {
   const pool = createPool(connectionString, 1);
   try {
-    await migrate(createDb(pool), { migrationsFolder: resolve(__dirname, '../../drizzle') });
+    const db = createDb(pool);
+    await migrate(db, { migrationsFolder: resolve(__dirname, '../../drizzle') });
+    // Данные после миграций: однократный пересчёт заказов прежнего правила (ВР-16). Повторно ничего не делает.
+    const r = await repriceLegacyOrders(db);
+    if (r.repriced) console.log(`Пересчитано заказов по новому правилу: ${r.repriced}`);
   } finally {
     await pool.end();
   }

@@ -68,8 +68,15 @@ export const orders = pgTable(
     closedAt: timestamp('closed_at', { withTimezone: true }),
     closedBy: uuid('closed_by').references(() => users.id),
     closeReason: text('close_reason'),
+    /** Правило расчёта (ВР-16): v1 — с +0,75 % (до 11 ноября), v2 — расчётный вес в целых кг. */
+    pricingRule: text('pricing_rule').notNull().default('v2'),
+    /** ГМ проверил заказ, оставшийся по прежнему правилу (ВР-16). */
+    pricingReviewedAt: timestamp('pricing_reviewed_at', { withTimezone: true }),
+    pricingReviewedBy: uuid('pricing_reviewed_by').references(() => users.id),
+    pricingReviewNote: text('pricing_review_note'),
   },
   (t) => [
+    check('orders_pricing_rule_check', sql`${t.pricingRule} in ('v1', 'v2')`),
     uniqueIndex('orders_number_key').on(t.number),
     uniqueIndex('orders_idempotency_key').on(t.idempotencyKey),
     index('orders_manager_idx').on(t.managerId, t.createdAt),
@@ -148,8 +155,12 @@ export const orderLines = pgTable(
     state: text('state').notNull().default('open'),
     issuedAt: timestamp('issued_at', { withTimezone: true }),
     issuedBy: uuid('issued_by').references(() => users.id),
+    /** Вид продажи (ВР-4): plain — без резки, cut — с резкой (листы, целый рулон с резкой), pack — пачки. */
+    priceKind: text('price_kind').notNull().default('plain'),
+    pricingRule: text('pricing_rule').notNull().default('v2'),
   },
   (t) => [
+    check('order_lines_price_kind_check', sql`${t.priceKind} in ('plain', 'cut', 'pack') and ${t.pricingRule} in ('v1', 'v2')`),
     index('order_lines_order_idx').on(t.orderId, t.position),
     uniqueIndex('order_lines_reservation_key').on(t.reservationId),
     check('order_lines_kind_check', sql`${t.kind} in ('rolls', 'sheets', 'packs')`),
@@ -305,8 +316,13 @@ export const sheetBatches = pgTable(
     reservedLineId: uuid('reserved_line_id').references(() => orderLines.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: uuid('created_by').references(() => users.id),
+    /** Фактический вес партии — только контроль (ВР-12); на оплату не влияет. */
+    weightKg: numeric('weight_kg', { precision: 10, scale: 1 }),
+    weighedBy: uuid('weighed_by').references(() => users.id),
+    weighedAt: timestamp('weighed_at', { withTimezone: true }),
   },
   (t) => [
+    check('sheet_batches_weight_check', sql`${t.weightKg} is null or ${t.weightKg} > 0`),
     uniqueIndex('sheet_batches_number_key').on(t.number),
     uniqueIndex('sheet_batches_line_key').on(t.lineId, t.source),
     check('sheet_batches_source_check', sql`${t.source} in ('surplus', 'closed')`),
@@ -339,3 +355,41 @@ export const appSettings = pgTable('app_settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   updatedBy: uuid('updated_by').references(() => users.id),
 });
+
+/**
+ * История измерений резчика (ВР-9, ВР-10, docs/20): каждое измерение и подтверждение — отдельная строка,
+ * только добавление. Вес резчика — контроль производства; на сумму клиента не влияет.
+ */
+export const sheetMeasurements = pgTable(
+  'sheet_measurements',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id),
+    lineId: uuid('line_id')
+      .notNull()
+      .references(() => orderLines.id),
+    /** fact — первое измерение, recheck — повторное, recut — дорезка, confirm — подтверждение менеджера. */
+    kind: text('kind').notNull(),
+    attempt: integer('attempt').notNull(),
+    sheets: integer('sheets'),
+    actualKg: numeric('actual_kg', { precision: 12, scale: 1 }),
+    theoreticalKg: numeric('theoretical_kg', { precision: 14, scale: 3 }),
+    diffKg: numeric('diff_kg', { precision: 14, scale: 3 }),
+    diffPercent: numeric('diff_percent', { precision: 9, scale: 2 }),
+    within: boolean('within'),
+    /** Рулоны, из которых резали позицию (номера). */
+    units: jsonb('units').notNull(),
+    cutterId: uuid('cutter_id').references(() => users.id),
+    byId: uuid('by_id')
+      .notNull()
+      .references(() => users.id),
+    reason: text('reason'),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('sheet_measurements_line_idx').on(t.lineId, t.id),
+    check('sheet_measurements_kind_check', sql`${t.kind} in ('fact', 'recheck', 'recut', 'confirm')`),
+  ],
+);

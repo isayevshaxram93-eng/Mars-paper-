@@ -465,3 +465,27 @@
 .batches {
   border-top: 1px solid var(--rule);
 }
+
+/* История измерений резчика (ВР-10): раскрывается по нажатию, вес резчика — контроль. */
+.measures {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.measures summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.measures .warn-t {
+  color: var(--warn);
+  font-weight: 600;
+}
+/* Заказ прежнего правила +0,75 % (ВР-16). */
+.legacy-note p {
+  margin: 0;
+}
+.legacy-note .btn {
+  margin-top: 6px;
+}

@@ -214,7 +214,7 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
     onSuccess: async (r) => {
       setN('');
       setW('');
-      onSaved(t(`cutter.fact.result.${r.state}`, { number: line.orderNumber, diff: r.diffKg.replace('.', ',').replace('-', '−') }));
+      onSaved(t(`cutter.fact.result.${r.state}`, { number: line.orderNumber, diff: r.diffKg.replace('.', ',').replace('-', '−'), pct: r.percent.replace('.', ',').replace('-', '−') }));
       await qc.invalidateQueries({ queryKey: ['cutter'] });
     },
   });

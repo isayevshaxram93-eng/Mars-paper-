@@ -26,6 +26,21 @@
 .price-block .cl {
   margin: 0;
 }
+/* Две цены рулонной бумаги (ВР-4): без резки и с резкой. */
+.price-kind {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.price-kind:first-child {
+  margin-top: 0;
+}
+.money .sub {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+}
 
 .cat-tabs {
   border-bottom: 0;

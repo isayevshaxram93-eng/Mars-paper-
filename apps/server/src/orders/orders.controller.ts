@@ -70,6 +70,7 @@ const FactBody = z.object({
   }),
 });
 const ReasonOnly = z.object({ reason });
+const BatchWeightBody = z.object({ weightKg: FactBody.shape.actualKg });
 const AgreeBody = z.object({ accept: z.enum(['actual', 'ordered', 'recut']), note: reason });
 const CreditDecideBody = z.object({ approve: z.boolean(), days: z.number().int().min(0).max(365).nullish().transform((v) => v ?? null), note });
 const BatchQuery = z.object({ productId: uuid.optional(), w: z.string().regex(/^\d{1,4}(\.\d)?$/).optional(), l: z.string().regex(/^\d{1,4}(\.\d)?$/).optional() });
@@ -234,6 +235,14 @@ export class OrdersController {
     return this.orders.closeByFact(ctx, id, parseBody(ReasonOnly, body).reason, ip);
   }
 
+  /** ГМ отмечает проверку заказа прежнего правила +0,75 % (ВР-16). */
+  @Post(':id/pricing-review')
+  @RequirePermission('approvals.decide')
+  @HttpCode(204)
+  async reviewPricing(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.reviewPricing(ctx, id, parseBody(ReasonOnly, body).reason, ip);
+  }
+
   @Post(':id/close/decide')
   @RequirePermission('approvals.decide')
   @HttpCode(204)
@@ -253,5 +262,13 @@ export class SheetBatchesController {
   async list(@CurrentAuth() ctx: AuthContext, @Query() q: unknown) {
     const f = parseBody(BatchQuery, q);
     return this.orders.sheetBatches(ctx, { productId: f.productId, widthCm: f.w, lengthCm: f.l });
+  }
+
+  /** Фактический вес партии — только контроль (ВР-12). */
+  @Post(':id/weight')
+  @RequirePermission('cutting.work', 'sheets_weight.all', 'sheets_weight.own')
+  @HttpCode(204)
+  async weigh(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.orders.weighBatch(ctx, id, parseBody(BatchWeightBody, body).weightKg, ip);
   }
 }

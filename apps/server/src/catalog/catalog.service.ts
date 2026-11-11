@@ -1,6 +1,8 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
   applyPercent,
+  hasCutPrice,
+  type CutPriceTerms,
   hasDensity,
   hasPermission,
   managerFloor,
@@ -75,6 +77,9 @@ interface PriceRow {
   base_price: string;
   max_discount: string;
   min_price: string | null;
+  cut_price: string | null;
+  cut_max_discount: string | null;
+  cut_min_price: string | null;
   min_qty: string | null;
   since: Date;
   by_name: string | null;
@@ -111,6 +116,13 @@ export class CatalogService {
       managerFloor: seller ? managerFloor(terms) : null,
       since: r.since.toISOString(),
       by: hasPermission(ctx.user, 'prices.manage') ? r.by_name : null,
+      cut:
+        r.cut_price === null
+          ? null
+          : (() => {
+              const c = { basePrice: money(r.cut_price)!, maxDiscount: money(r.cut_max_discount)!, minPrice: money(r.cut_min_price) };
+              return { basePrice: c.basePrice, maxDiscount: seller ? c.maxDiscount : null, minPrice: seller ? c.minPrice : null, managerFloor: seller ? managerFloor(c) : null };
+            })(),
     };
   }
 
@@ -188,6 +200,7 @@ export class CatalogService {
       this.pool.query<PriceRow & { product_id: string; format_id: string | null }>(
         `select distinct on (e.product_id, e.format_id)
                 e.product_id, e.format_id, e.id as entry_id, e.base_price, e.max_discount, e.min_price,
+                e.cut_price, e.cut_max_discount, e.cut_min_price,
                 e.min_qty_for_discount as min_qty, e.created_at as since, u.full_name as by_name
            from price_entries e left join users u on u.id = e.created_by
           where e.product_id = any($1::uuid[])
@@ -370,8 +383,8 @@ export class CatalogService {
   /** Последняя цена позиции под блокировкой товара: два руководителя не перезапишут цену друг друга. */
   private async lockCurrent(tx: Tx, productId: string, formatId: string | null) {
     await tx.execute(sql`select id from products where id = ${productId} for update`);
-    const { rows } = await tx.execute<{ id: string | number; base_price: string; max_discount: string; min_price: string | null; min_qty: string | null }>(
-      sql`select id, base_price, max_discount, min_price, min_qty_for_discount as min_qty from price_entries
+    const { rows } = await tx.execute<{ id: string | number; base_price: string; max_discount: string; min_price: string | null; min_qty: string | null; cut_price: string | null; cut_max_discount: string | null; cut_min_price: string | null }>(
+      sql`select id, base_price, max_discount, min_price, min_qty_for_discount as min_qty, cut_price, cut_max_discount, cut_min_price from price_entries
            where product_id = ${productId} and format_id is not distinct from ${formatId}
            order by id desc limit 1`,
     );
@@ -390,13 +403,22 @@ export class CatalogService {
     expectedEntryId: string | null,
     reason: string | null,
     ip: string | null,
+    /** Цена с резкой (ВР-4): undefined — оставить прежнюю, null — снять. */
+    cut?: CutPriceTerms | null,
   ): Promise<string> {
-    await this.priceItem(productId, formatId);
+    const product = await this.priceItem(productId, formatId);
     const problem = priceTermsProblem(terms);
     if (problem) throw new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', 'Проверьте цену', { fields: { price: problem } });
+    if (cut && !hasCutPrice(product.category as Category)) throw Errors.badRequest('Цена с резкой — только для рулонной бумаги');
+    if (cut) {
+      const cutProblem = priceTermsProblem({ ...cut, minQtyForDiscount: null });
+      if (cutProblem) throw new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', 'Проверьте цену с резкой', { fields: { cutPrice: cutProblem } });
+    }
     return this.db.transaction(async (tx) => {
       const current = await this.lockCurrent(tx, productId, formatId);
       if ((current ? String(current.id) : null) !== expectedEntryId) throw priceConflict();
+      const keepCut = cut === undefined && current ? { basePrice: money(current.cut_price), maxDiscount: money(current.cut_max_discount), minPrice: money(current.cut_min_price) } : null;
+      const nextCut = cut === undefined ? (keepCut && keepCut.basePrice !== null ? (keepCut as CutPriceTerms) : null) : cut;
       const [row] = await tx
         .insert(priceEntries)
         .values({
@@ -406,6 +428,9 @@ export class CatalogService {
           maxDiscount: String(terms.maxDiscount),
           minPrice: terms.minPrice === null ? null : String(terms.minPrice),
           minQtyForDiscount: terms.minQtyForDiscount,
+          cutPrice: nextCut ? String(nextCut.basePrice) : null,
+          cutMaxDiscount: nextCut ? String(nextCut.maxDiscount) : null,
+          cutMinPrice: nextCut && nextCut.minPrice !== null ? String(nextCut.minPrice) : null,
           reason: reason?.trim() || null,
           createdBy: ctx.user.id,
         })
@@ -422,9 +447,10 @@ export class CatalogService {
               maxDiscount: money(current.max_discount),
               minPrice: money(current.min_price),
               minQtyForDiscount: size(current.min_qty),
+              cut: current.cut_price === null ? null : { basePrice: money(current.cut_price), maxDiscount: money(current.cut_max_discount), minPrice: money(current.cut_min_price) },
             }
           : undefined,
-        newValues: { ...(formatId ? { formatId } : {}), ...terms },
+        newValues: { ...(formatId ? { formatId } : {}), ...terms, cut: nextCut },
         reason: reason?.trim() || undefined,
         ip,
       });
@@ -436,7 +462,7 @@ export class CatalogService {
     await this.product(productId);
     const { rows } = await this.pool.query(
       `select e.id, e.created_at, u.full_name as by_name, e.format_id, e.base_price, e.max_discount, e.min_price,
-              e.min_qty_for_discount as min_qty, e.reason, e.batch_id
+              e.cut_price, e.cut_max_discount, e.cut_min_price, e.min_qty_for_discount as min_qty, e.reason, e.batch_id
          from price_entries e left join users u on u.id = e.created_by
         where e.product_id = $1 order by e.id desc limit 200`,
       [productId],
@@ -452,17 +478,21 @@ export class CatalogService {
       minQtyForDiscount: size(r.min_qty),
       reason: r.reason,
       massChange: r.batch_id !== null,
+      cutPrice: money(r.cut_price),
+      cutMaxDiscount: money(r.cut_max_discount),
+      cutMinPrice: money(r.cut_min_price),
     }));
   }
 
   // ---------- Массовое изменение (№147) ----------
 
   /** Позиции с ценой, попавшие под выбор, и их новые цены. Ничего не меняет. */
-  async massPreview(filter: MassFilter, change: MassMode, locale: "ru" | "uz-Latn" = "ru"): Promise<MassChangeRow[]> {
+  async massPreview(filter: MassFilter, change: MassMode, locale: "ru" | "uz-Latn" = "ru", target: 'plain' | 'cut' = 'plain'): Promise<MassChangeRow[]> {
     const u = locale === "ru" ? { gsm: "г/м²", cm: "см", sh: "л." } : { gsm: "g/m²", cm: "sm", sh: "var." };
     const { rows } = await this.pool.query(
       `select distinct on (e.product_id, e.format_id)
               e.product_id, e.format_id, e.id as entry_id, e.base_price, e.max_discount, e.min_price,
+              e.cut_price, e.cut_max_discount, e.cut_min_price,
               p.category, p.density_gsm, m.name as m_name, t.name as t_name,
               f.width_cm, f.length_cm, f.sheets_per_pack
          from price_entries e
@@ -480,8 +510,10 @@ export class CatalogService {
       [filter.category, filter.manufacturerId ?? null, filter.typeId ?? null, filter.densityGsm ?? null, filter.itemIds ?? null],
     );
     return rows
+      // Цена с резкой меняется только там, где она уже задана (ВР-4).
+      .filter((r) => target === 'plain' || r.cut_price !== null)
       .map((r): MassChangeRow => {
-        const oldPrice = money(r.base_price)!;
+        const oldPrice = target === 'cut' ? money(r.cut_price)! : money(r.base_price)!;
         const newPrice = change.mode === 'percent' ? applyPercent(oldPrice, change.value) : change.value;
         const label = [r.m_name, r.t_name, r.density_gsm ? `${r.density_gsm} ${u.gsm}` : null, r.format_id ? `${size(r.width_cm)}×${size(r.length_cm)} ${u.cm}, ${r.sheets_per_pack} ${u.sh}` : null]
           .filter(Boolean)
@@ -495,8 +527,8 @@ export class CatalogService {
           newPrice,
           problem: priceTermsProblem({
             basePrice: newPrice,
-            maxDiscount: money(r.max_discount)!,
-            minPrice: money(r.min_price),
+            maxDiscount: target === 'cut' ? money(r.cut_max_discount)! : money(r.max_discount)!,
+            minPrice: target === 'cut' ? money(r.cut_min_price) : money(r.min_price),
             minQtyForDiscount: null,
           }),
         };
@@ -514,8 +546,9 @@ export class CatalogService {
     change: MassMode,
     expected: Record<string, string>,
     ip: string | null,
+    target: 'plain' | 'cut' = 'plain',
   ): Promise<number> {
-    const preview = (await this.massPreview(filter, change)).filter((r) => r.problem === null && r.newPrice !== r.oldPrice);
+    const preview = (await this.massPreview(filter, change, 'ru', target)).filter((r) => r.problem === null && r.newPrice !== r.oldPrice);
     if (preview.length === 0) throw Errors.badRequest('Нет цен для изменения');
     return this.db.transaction(async (tx) => {
       const [batch] = await tx
@@ -529,10 +562,13 @@ export class CatalogService {
         await tx.insert(priceEntries).values({
           productId: r.productId,
           formatId: r.formatId,
-          basePrice: String(r.newPrice),
+          basePrice: target === 'cut' ? current.base_price : String(r.newPrice),
           maxDiscount: current.max_discount,
           minPrice: current.min_price,
           minQtyForDiscount: current.min_qty,
+          cutPrice: target === 'cut' ? String(r.newPrice) : current.cut_price,
+          cutMaxDiscount: current.cut_max_discount,
+          cutMinPrice: current.cut_min_price,
           batchId: batch!.id,
           createdBy: ctx.user.id,
         });
@@ -546,6 +582,7 @@ export class CatalogService {
           batchId: batch!.id,
           mode: change.mode,
           value: change.value,
+          target,
           rows: preview.map((r) => ({ label: r.label, old: r.oldPrice, new: r.newPrice })),
         },
         ip,

@@ -71,8 +71,9 @@ function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
           <Icon name="alert" />
           {t(st === 'weight_recheck' ? 'orders.fact.recheck' : 'orders.fact.confirm', {
             kg: fmtKg(line.actualKg ?? '0'),
-            billed: fmtWeight(line.factBilledKg ?? '0'),
-            diff: fmtWeight((line.deviationKg ?? '0').replace('-', '−')),
+            billed: fmtWeight(line.measurements.at(-1)?.theoreticalKg ?? line.exactKg ?? line.factBilledKg ?? '0'),
+            diff: fmtWeight(line.deviationKg ?? '0').replace('-', '−'),
+            pct: (line.deviationPercent ?? '0').replace('-', '−').replace('.', ','),
           })}
         </p>
       )}
@@ -121,6 +122,36 @@ function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
   );
 }
 
+/** История измерений резчика и подтверждений (ВР-10): вес резчика — контроль, сумма клиента не меняется. */
+function Measurements({ l }: { l: OrderLineView }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <details className="measures">
+      <summary>{t('orders.meas.title', { n: l.measurements.length })}</summary>
+      <ul className="cuts">
+        {l.measurements.map((m) => (
+          <li key={m.id}>
+            {m.kind === 'confirm'
+              ? t('orders.meas.confirm', { by: m.by ?? '', reason: m.reason ?? '' })
+              : t('orders.meas.line', {
+                  kind: t(`orders.meas.kinds.${m.kind}`),
+                  n: fmtSum(m.sheets ?? 0),
+                  kg: fmtKg(m.actualKg ?? '0'),
+                  exact: fmtWeight(m.theoreticalKg ?? '0'),
+                  diff: fmtWeight(m.diffKg ?? '0').replace('-', '−'),
+                  pct: (m.diffPercent ?? '0').replace('-', '−').replace('.', ','),
+                  who: m.cutter ?? m.by ?? '',
+                })}
+            {m.kind !== 'confirm' && m.within === false && <b className="warn-t"> · {t('orders.meas.outside')}</b>}
+            {m.units.length > 0 && <span className="cl"> · {m.units.join(', ')}</span>}
+            <span className="cl"> · {formatDateTime(m.at, i18n.language)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
   const { t, i18n } = useTranslation();
   const unit = l.priceUnit === 'pack' ? t('orders.perPack') : t('orders.perKg');
@@ -154,13 +185,13 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
           <div>
             <dt>{t('orders.card.theoretical')}</dt>
             <dd>
-              {fmtWeight(l.theoreticalKg!)} {t('stock.kg')}
+              {fmtWeight(l.exactKg ?? l.theoreticalKg!)} {t('stock.kg')}
             </dd>
           </div>
         )}
         {l.kind === 'sheets' && (
           <div>
-            <dt>{t('orders.card.billed')}</dt>
+            <dt>{order.pricingRule === 'v1' ? t('orders.card.billedOld') : t('orders.card.billed')}</dt>
             <dd>
               {fmtWeight(l.billedKg!)} {t('stock.kg')}
               {l.billedSheets !== l.sheets && <span className="cl"> {t('orders.sheetsN', { count: l.billedSheets ?? 0, n: fmtSum(l.billedSheets ?? 0) })}</span>}
@@ -182,12 +213,21 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
           </div>
         )}
         <div>
-          <dt>{t('orders.card.price')}</dt>
+          <dt>{l.priceKind === 'cut' ? t('orders.card.priceCut') : t('orders.card.price')}</dt>
           <dd>
             {fmtSum(l.price)} <span className="unit">{unit}</span>
             {l.discount > 0 && <span className="cl"> {t('orders.card.discount', { d: fmtSum(l.discount) })}</span>}
           </dd>
         </div>
+        {l.consumedKg && (
+          <div>
+            <dt>{t('orders.card.consumed')}</dt>
+            <dd>
+              {fmtKg(l.consumedKg)} {t('stock.kg')}
+              {l.controlDiffKg && <span className="cl"> {t('orders.card.controlDiff', { kg: fmtKg(l.controlDiffKg).replace('-', '−') })}</span>}
+            </dd>
+          </div>
+        )}
         {l.state === 'open' && (
           <div>
             <dt>{t('orders.card.reserved')}</dt>
@@ -224,6 +264,7 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
         </ul>
       )}
       {(l.kind === 'sheets' || l.sheetWidthCm) && l.state === 'open' && <FactPanel order={order} line={l} />}
+      {l.measurements.length > 0 && <Measurements l={l} />}
       {l.weighedAt && (
         <span className="cl">{t('orders.card.weighedBy', { who: l.weighedBy ?? '', date: formatDateTime(l.weighedAt, i18n.language) })}</span>
       )}
@@ -323,7 +364,7 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
       return t('orders.ev.weighed', { kg: fmtKg(String(d.actual)), before: s(d.totalBefore), total: s(d.total) });
     case 'fact':
       if (d.roll) return t('orders.ev.factRoll', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)) });
-      return t(d.recheck ? 'orders.ev.factRecheck' : 'orders.ev.fact', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)), diff: fmtWeight(String(d.diffKg).replace('-', '−')), before: s(d.totalBefore), total: s(d.total) });
+      return t(d.recheck ? 'orders.ev.factRecheck' : 'orders.ev.fact', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)), diff: fmtWeight(String(d.diffKg)).replace('-', '−'), before: s(d.totalBefore), total: s(d.total) });
     case 'weight_confirmed':
       return t('orders.ev.weightConfirmed', { reason: d.reason });
     case 'count_agreed':
@@ -340,7 +381,10 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
     case 'credit_decided':
       return d.approve ? t('orders.ev.creditApproved', { days: d.days }) : t('orders.ev.creditRejected', { note: d.note ?? '' });
     case 'repriced':
+      if (d.rule === 'v2') return t('orders.ev.repricedV2', { before: s(d.totalBefore), total: s(d.total), diff: fmtSum(Number(d.diff ?? 0)).replace('-', '−') });
       return t('orders.ev.repriced', { before: s(d.totalBefore), total: s(d.total) });
+    case 'pricing_reviewed':
+      return t('orders.ev.pricingReviewed', { note: d.note });
     case 'cut_taken':
       return t('orders.ev.cutTaken', { unit: d.unit, kg: fmtKg(String(d.kg)) });
     case 'cut_returned':
@@ -390,7 +434,7 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
 export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack: () => void; onEdit: (o: OrderView) => void; onRepeat: (o: OrderView) => void }) {
   const { t, i18n } = useTranslation();
   const q = useQuery({ queryKey: ['order', id], queryFn: ({ signal }) => api.order(id, signal), refetchInterval: 30_000 });
-  const [mode, setMode] = useState<'none' | 'cancel' | 'change' | 'reject' | 'approve' | 'close'>('none');
+  const [mode, setMode] = useState<'none' | 'cancel' | 'change' | 'reject' | 'approve' | 'close' | 'pricing'>('none');
   const [wbForm, setWbForm] = useState(false);
   const [invForm, setInvForm] = useState(false);
   const [wbOpen, setWbOpen] = useState<string | null>(null);
@@ -412,6 +456,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
     close,
   );
   const decideClose = useOrderAction(id, (approve: boolean) => api.decideClose(id, approve, null));
+  const reviewPricing = useOrderAction(id, (r: string) => api.reviewPricing(id, r), () => setMode('none'));
   const o = q.data;
   if (!o) {
     return (
@@ -524,7 +569,28 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
         {mode === 'change' && (
           <ReasonLine label={t('orders.card.changeReason')} action={t('orders.card.send')} pending={change.isPending} onSubmit={(r) => change.mutate(r)} onClose={close} />
         )}
-        <ErrorNote error={err} />
+        {o.pricingRule === 'v1' && (
+          <div className="note info legacy-note">
+            <Icon name="info" />
+            <div>
+              <p>{t('orders.legacy.lead')}</p>
+              {o.pricingReviewed ? (
+                <p className="cl">{t('orders.legacy.reviewed', { who: o.pricingReviewed.by ?? '', date: formatDateTime(o.pricingReviewed.at, i18n.language), note: o.pricingReviewed.note ?? '' })}</p>
+              ) : (
+                o.can.reviewPricing &&
+                mode !== 'pricing' && (
+                  <button type="button" className="btn sm" onClick={() => setMode('pricing')}>
+                    {t('orders.legacy.review')}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )}
+        {mode === 'pricing' && (
+          <ReasonLine label={t('orders.legacy.note')} action={t('orders.legacy.review')} pending={reviewPricing.isPending} onSubmit={(r) => reviewPricing.mutate(r)} onClose={close} />
+        )}
+        <ErrorNote error={err ?? reviewPricing.error} />
         {o.status === 'cancelled' && o.cancelReason && <p className="cl">{t('orders.card.cancelledWhy', { reason: o.cancelReason })}</p>}
         {o.status === 'closed' && o.closedAt && (
           <p className="cl">{o.closeReason ? t('mg.close.closedWhy', { reason: o.closeReason }) : t('mg.close.closedAt', { at: formatDateTime(o.closedAt, i18n.language) })}</p>

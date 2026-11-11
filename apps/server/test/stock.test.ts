@@ -70,7 +70,7 @@ describe('склад-минимум', () => {
       .expect(201);
     await gm()
       .post(`/api/catalog/products/${p.body.id}/prices`)
-      .send({ formatId: category === 'china_sheets' ? f.body.id : null, basePrice: 15_000, maxDiscount: 500 })
+      .send({ formatId: category === 'china_sheets' ? f.body.id : null, basePrice: 15_000, maxDiscount: 500, ...(category === 'roll_paper' ? { cut: { basePrice: 15_000, maxDiscount: 500, minPrice: null } } : {}) })
       .expect(201);
     return { productId: p.body.id as string, formatId: f.body.id as string };
   }

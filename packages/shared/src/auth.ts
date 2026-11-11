@@ -71,6 +71,9 @@ export const ERROR_CODES = [
   'NOT_READY',
   'PDF_UNAVAILABLE',
   'BACKUP_FAILED',
+  // Новый расчёт (docs/20)
+  'NO_CUT_PRICE',
+  'DUPLICATE_LINE',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -189,5 +192,8 @@ export const AUDIT_ACTIONS = [
   'backup.failed',
   'backup.verified',
   'pricelist.exported',
+  'order.repriced',
+  'order.pricing_reviewed',
+  'stock.sheet_batch_weighed',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

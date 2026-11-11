@@ -119,12 +119,12 @@ describe('заказы', () => {
     const v = await order(o.body.id);
     const [sh, pk, lr] = v.lines;
     // 62 × 104 см, 230 г/м², 5 000 листов = 741,520 кг; резерв 741,5 кг
-    // Л-1: к оплате 741,52 × 1,0075 = 747,081 кг; 747,0814 × 14 700 = 10 982 096,6 → 10 982 097 сум
-    expect(sh).toMatchObject({ kind: 'sheets', theoreticalKg: '741.520', billedKg: '747.081', billedSheets: 5000, factState: 'none', reservedKg: '741.5', sum: 10_982_097 });
+    // ВР-2: к оплате 741,52 → 742 кг; 742 × 14 700 = 10 907 400 сум (без +0,75 %)
+    expect(sh).toMatchObject({ kind: 'sheets', theoreticalKg: '741.520', billedKg: '742.000', exactKg: '741.520', priceKind: 'cut', billedSheets: 5000, factState: 'none', reservedKg: '741.5', sum: 10_907_400 });
     expect(pk).toMatchObject({ kind: 'packs', unitCount: 2, price: 305_000, sum: 610_000, needsApproval: false });
     expect(packs).toContain(pk.units[0].id);
     expect(lr).toMatchObject({ pick: 'manual', weightKg: '35.4', sum: 1_416_000 });
-    expect(v.total).toBe(10_982_097 + 610_000 + 1_416_000);
+    expect(v.total).toBe(10_907_400 + 610_000 + 1_416_000);
     expect(v.status).toBe('placed'); // есть листы — ждут передачи в цех
     expect((await row(paper))!).toMatchObject({ reservedWeightKg: '741.5', availableForSheetsKg: '1008.5' });
     // Неверный срок резерва — только 1, 3 или 7 дней (З6-1)
@@ -311,12 +311,12 @@ describe('заказы', () => {
     // Резчик вводит вес и количество листов А (Л-5): 3550 листов в допуске ±100 — сумма по факту (Л-6)
     const before = await order(a.id);
     const want = sumSheets(sheetsWeightRaw('62', '100', 230, 3550), 15_000);
-    await cut().post(`/api/orders/${a.id}/lines/${a.lineId}/fact`).send({ actualKg: '509,5', actualSheets: 3550 }).expect(200);
+    await cut().post(`/api/orders/${a.id}/lines/${a.lineId}/fact`).send({ actualKg: '507,5', actualSheets: 3550 }).expect(200);
     const after = await order(a.id);
     expect(after.status).toBe('ready');
-    expect(after.lines[0]).toMatchObject({ actualKg: '509.5', actualSheets: 3550, billedSheets: 3550, factState: 'ok', sum: want });
+    expect(after.lines[0]).toMatchObject({ actualKg: '507.5', actualSheets: 3550, billedSheets: 3550, factState: 'ok', sum: want });
     expect(after.total).not.toBe(before.total);
-    expect(after.events[0]).toMatchObject({ type: 'fact', data: { kg: '509.5', sheets: 3550, state: 'ok', sumBefore: before.lines[0].sum, sum: want } });
+    expect(after.events[0]).toMatchObject({ type: 'fact', data: { kg: '507.5', sheets: 3550, state: 'ok', sumBefore: before.lines[0].sum, sum: want } });
     expect(after.lines[0].cuts[0]).toMatchObject({ usedKg: '505.0', shareKg: '500.0' });
     expect(await hold(a.lineId)).toMatchObject({ status: 'done' });
     // Итог: бумага списана один раз — только с рулона

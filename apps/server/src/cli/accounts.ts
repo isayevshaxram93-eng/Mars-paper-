@@ -209,7 +209,7 @@ async function testCatalog(): Promise<void> {
     const fbb = await ref('material_types', 'FBB', 'paper');
     const kraft = await ref('material_types', 'Крафт', 'paper');
     const gloss = await ref('material_types', 'Глянцевая', 'laminate');
-    const product = async (category: string, m: string, ty: string, gsm: number | null, widths: string[], price: [number, number, number | null] | null) => {
+    const product = async (category: string, m: string, ty: string, gsm: number | null, widths: string[], price: [number, number, number | null] | null, cut: [number, number, number | null] | null = null) => {
       const { rows } = await pool.query<{ id: string }>(
         `insert into products (category, manufacturer_id, type_id, density_gsm, created_by) values ($1, $2, $3, $4, $5) returning id`,
         [category, m, ty, gsm, by],
@@ -217,14 +217,14 @@ async function testCatalog(): Promise<void> {
       const id = rows[0]!.id;
       for (const w of widths) await pool.query(`insert into product_formats (product_id, width_cm, created_by) values ($1, $2, $3)`, [id, w, by]);
       if (price) {
-        await pool.query(`insert into price_entries (product_id, base_price, max_discount, min_price, created_by) values ($1, $2, $3, $4, $5)`, [id, ...price, by]);
+        await pool.query(`insert into price_entries (product_id, base_price, max_discount, min_price, cut_price, cut_max_discount, cut_min_price, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8)`, [id, ...price, ...(cut ?? [null, null, null]), by]);
       }
       return id;
     };
-    await product('roll_paper', m1, fbb, 230, ['62', '70', '84'], [15_000, 500, null]);
-    await product('roll_paper', m1, fbb, 250, ['62', '70'], [15_400, 500, 15_000]);
-    await product('roll_paper', m1, kraft, 80, ['84', '100'], [12_500, 300, null]);
-    await product('roll_paper', m2, fbb, 300, ['70', '100'], [16_200, 400, null]);
+    await product('roll_paper', m1, fbb, 230, ['62', '70', '84'], [15_000, 500, null], [15_500, 500, null]); // вымышленные цены: без резки и с резкой (ВР-4)
+    await product('roll_paper', m1, fbb, 250, ['62', '70'], [15_400, 500, 15_000], [15_900, 500, 15_500]);
+    await product('roll_paper', m1, kraft, 80, ['84', '100'], [12_500, 300, null], [13_000, 300, null]);
+    await product('roll_paper', m2, fbb, 300, ['70', '100'], [16_200, 400, null], [16_700, 400, null]);
     await product('roll_paper', m2, kraft, 120, ['62'], null);
     await product('laminate', m1, gloss, null, ['105'], [42_000, 1_000, null]);
     const sheets = await product('china_sheets', m2, fbb, 250, [], null);

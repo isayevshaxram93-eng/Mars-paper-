@@ -1,6 +1,6 @@
-import { type Category, type StockRow, type UnitChip } from '@mars/shared';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { hasPermission, type Category, type Me, type SheetBatchView, type StockRow, type UnitChip } from '@mars/shared';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { ErrorNote } from '../../ui';
@@ -70,7 +70,59 @@ function rowTitle(r: StockRow, t: (k: string, o?: Record<string, unknown>) => st
  * «Наличие» (экран 5, №45, №47, №98): производитель → вид → плотность → формат,
  * веса рулонов через «+», количество, всего и свободно. Себестоимости здесь нет ни у кого.
  */
-/** Готовые листы (Л-7): лишние листы, от которых отказался клиент. Продажа партий — Этап 2. */
+/** Фактический вес партии (ВР-12): необязательно, только контроль — на оплату не влияет. */
+function BatchWeight({ b }: { b: SheetBatchView }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const me = qc.getQueryData<Me>(['me']);
+  const can = !!me && (hasPermission(me, 'cutting.work') || hasPermission(me, 'sheets_weight.all') || hasPermission(me, 'sheets_weight.own'));
+  const [open, setOpen] = useState(false);
+  const [kg, setKg] = useState('');
+  const save = useMutation({
+    mutationFn: () => api.weighBatch(b.id, kg.trim().replace(',', '.')),
+    onSuccess: async () => {
+      setOpen(false);
+      await qc.invalidateQueries({ queryKey: ['stock', 'sheetBatches'] });
+    },
+  });
+  return (
+    <div className="item-full">
+      <span className="cl">
+        {t('sheetBatches.weights', { exact: b.exactKg.replace('.', ','), payable: fmtKg(b.payableKg) })}
+        {b.weightKg ? ` · ${t('sheetBatches.weighed', { kg: fmtKg(b.weightKg) })}` : ''}
+      </span>
+      {can && !open && (
+        <button type="button" className="btn quiet sm" onClick={() => setOpen(true)}>
+          {b.weightKg ? t('sheetBatches.reweigh') : t('sheetBatches.weigh')}
+        </button>
+      )}
+      {open && (
+        <form
+          className="row-btns"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <div className="inp short">
+            <input inputMode="decimal" aria-label={t('sheetBatches.weightLabel')} placeholder={t('sheetBatches.weightLabel')} value={kg} onChange={(e) => setKg(e.target.value)} />
+            <span className="u">{t('stock.kg')}</span>
+          </div>
+          <button type="submit" className="btn sm" disabled={!/^\d{1,6}([.,]\d)?$/.test(kg.trim()) || save.isPending}>
+            {t('common.save')}
+          </button>
+          <button type="button" className="btn quiet sm" onClick={() => setOpen(false)}>
+            {t('common.cancel')}
+          </button>
+          <span className="cl">{t('sheetBatches.controlOnly')}</span>
+        </form>
+      )}
+      <ErrorNote error={save.error} />
+    </div>
+  );
+}
+
+/** Готовые листы (Л-7, ВР-12): лишние листы, от которых отказался клиент; продаются целыми партиями по расчётному весу. */
 function SheetBatches() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ['stock', 'sheetBatches'], queryFn: ({ signal }) => api.sheetBatches(signal), refetchInterval: 60_000 });
@@ -83,12 +135,13 @@ function SheetBatches() {
       <p className="muted small">{t('sheetBatches.lead')}</p>
       <ul className="items">
         {q.data.map((b) => (
-          <li key={b.id} className="item">
+          <li key={b.id} className="item wrap">
             <div className="item-main">
               <b>{b.label}</b>
               <span className="cl">{t('sheetBatches.from', { number: b.number, order: b.orderNumber })}</span>
             </div>
             <span className="mv-num">{t('sheetBatches.item', { size: b.size, n: new Intl.NumberFormat('ru-RU').format(b.sheets) })}</span>
+            <BatchWeight b={b} />
           </li>
         ))}
       </ul>

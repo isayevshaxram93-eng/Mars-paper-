@@ -20,6 +20,7 @@ import type {
   MassChangeRow,
   PriceHistoryEntry,
   PriceTerms,
+  CutPriceTerms,
   CallResult,
   ClientCard,
   ClientRow,
@@ -218,7 +219,7 @@ export const api = {
     call<void>('PUT', `/catalog/products/${id}/formats/${fid}/active`, { active }),
   setPrice: (
     id: string,
-    body: PriceTerms & { formatId: string | null; expectedEntryId: string | null; reason: string | null },
+    body: PriceTerms & { formatId: string | null; expectedEntryId: string | null; reason: string | null; cut?: CutPriceTerms | null },
   ) => call<{ entryId: string }>('POST', `/catalog/products/${id}/prices`, body),
   massPreview: (body: MassChangeBody) => call<MassChangeRow[]>('POST', '/catalog/mass-change/preview', body),
   massApply: (body: MassChangeBody & { expected: Record<string, string> }) =>
@@ -321,6 +322,8 @@ export const api = {
   decideWaybillCorrection: (cid: string, approve: boolean, note: string | null) => call<void>('POST', `/waybills/corrections/${cid}/decide`, { approve, note }),
   closeOrder: (id: string, reason: string) => call<{ state: 'closed' | 'requested' }>('POST', `/orders/${id}/close`, { reason }),
   decideClose: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/close/decide`, { approve, note }),
+  reviewPricing: (id: string, reason: string) => call<void>('POST', `/orders/${id}/pricing-review`, { reason }),
+  weighBatch: (id: string, weightKg: string) => call<void>('POST', `/sheet-batches/${id}/weight`, { weightKg }),
   invoices: (params: { clientId?: string; orderId?: string }, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ ...(params.clientId ? { clientId: params.clientId } : {}), ...(params.orderId ? { orderId: params.orderId } : {}) });
     return call<InvoiceRow[]>('GET', `/invoices?${qs}`, undefined, signal);
@@ -354,6 +357,8 @@ export interface MassChangeBody {
   itemIds?: string[];
   mode: 'percent' | 'price';
   value: string | number;
+  /** Какая цена меняется (ВР-4). */
+  target?: 'plain' | 'cut';
 }
 
 export interface ClientFields {

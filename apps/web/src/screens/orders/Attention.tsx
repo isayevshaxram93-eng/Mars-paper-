@@ -31,7 +31,7 @@ export function OrdersAttention({ me }: { me: Me }) {
   });
   if (!enabled || !q.data) return null;
   const a = q.data;
-  const nothing = !a.approvals.length && !a.expired.length && !a.shortages.length && !a.rejected;
+  const nothing = !a.approvals.length && !a.expired.length && !a.shortages.length && !a.rejected && !a.legacy.length;
   if (nothing) return null;
   return (
     <section className="panel" aria-labelledby="oa-title">
@@ -96,6 +96,20 @@ export function OrdersAttention({ me }: { me: Me }) {
                 {t('home.open')}
               </button>
             </div>
+          </li>
+        ))}
+        {a.legacy.map((r) => (
+          <li key={`legacy-${r.orderId}`} className="item wrap">
+            <Icon name="info" />
+            <div className="item-main">
+              <b>{t('orders.att.legacy', { number: r.number })}</b>
+              <span className="cl">
+                {r.clientName} · <Money value={r.total} /> · {t(`orders.att.legacyWhy.${r.reason}`)}
+              </span>
+            </div>
+            <button type="button" className="btn sm" onClick={() => open(r.orderId)}>
+              {t('home.open')}
+            </button>
           </li>
         ))}
         {a.rejected > 0 && (

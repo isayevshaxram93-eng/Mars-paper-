@@ -3,6 +3,7 @@ import {
   DEFAULT_RESERVE_DAYS,
   ORDER_RESERVE_DAYS,
   hasPermission,
+  payableSheetsKgText,
   sheetsWeightKg,
   sheetsWeightRaw,
   sumSheets,
@@ -78,6 +79,8 @@ interface Calc {
   price: PriceInfo | null;
   row?: StockRow;
   weightKg: string | null;
+  /** Вес листов к оплате — целые кг (ВР-2). */
+  payableKg: string | null;
   approx: boolean;
   unitPrice: number | null;
   sum: number | null;
@@ -89,11 +92,14 @@ interface Calc {
 function calc(d: Draft, products: CatalogProduct[], rows: StockRow[], own: Set<string>, t: (k: string, o?: Record<string, unknown>) => string): Calc {
   const product = products.find((p) => p.id === d.productId);
   const format = product?.formats.find((f) => f.id === d.formatId);
-  const price = (d.category === 'china_sheets' ? format?.price : product?.price) ?? null;
+  const base = (d.category === 'china_sheets' ? format?.price : product?.price) ?? null;
+  // Листы и рулон с резкой — по цене с резкой со своими скидкой и минимумом (ВР-4).
+  const withCut = d.category === 'roll_paper' && (d.kind === 'sheets' || (d.kind === 'rolls' && d.cut));
+  const price: PriceInfo | null = base && withCut ? (base.cut ? { ...base, ...base.cut } : null) : base;
   const row = rows.find((r) => r.productId === d.productId && r.formatId === d.formatId);
-  const out: Calc = { product, price, row, weightKg: null, approx: false, unitPrice: null, sum: null, needsApproval: false, problem: null, available: null };
+  const out: Calc = { product, price, row, weightKg: null, payableKg: null, approx: false, unitPrice: null, sum: null, needsApproval: false, problem: null, available: null };
   if (!product || !format) return out;
-  if (!price) return { ...out, problem: t('orders.form.noPrice') };
+  if (!price) return { ...out, problem: base && withCut ? t('orders.form.noCutPrice') : t('orders.form.noPrice') };
   const discount = d.discount.trim() ? int(d.discount) : 0;
   if (discount === null || discount >= price.basePrice) return { ...out, problem: t('orders.form.badDiscount') };
   out.unitPrice = price.basePrice - discount;
@@ -107,7 +113,8 @@ function calc(d: Draft, products: CatalogProduct[], rows: StockRow[], own: Set<s
     if (w && l && n && product.densityGsm) {
       if (Math.min(Number(w), Number(l)) > Number(format.widthCm)) return { ...out, problem: t('orders.form.tooWide', { cm: format.widthCm }) };
       out.weightKg = sheetsWeightKg(w, l, product.densityGsm, n);
-      // Л-1: сумма — по весу к оплате (теоретический × 1,0075), тот же расчёт, что на сервере.
+      // ВР-2: сумма — расчётный вес в целых кг × цена с резкой, тот же расчёт, что на сервере.
+      out.payableKg = payableSheetsKgText(sheetsWeightRaw(w, l, product.densityGsm, n));
       out.sum = sumSheets(sheetsWeightRaw(w, l, product.densityGsm, n), out.unitPrice);
       qty = String(Math.round(Number(out.weightKg) * 10) / 10);
     }
@@ -128,6 +135,8 @@ function calc(d: Draft, products: CatalogProduct[], rows: StockRow[], own: Set<s
   out.needsApproval = discount > maxDiscount || (price.minPrice !== null && out.unitPrice < price.minPrice) || belowQty;
   return out;
 }
+
+const withCutLabel = (d: Draft) => d.category === 'roll_paper' && (d.kind === 'sheets' || (d.kind === 'rolls' && d.cut));
 
 /** Выбор рулонов на строке рулонов (DESIGN.md: выбранный отрезок — сплошной бордовый). */
 function PickStrip({ units, picked, own, onToggle }: { units: UnitChip[]; picked: string[]; own: Set<string>; onToggle: (id: string) => void }) {
@@ -438,6 +447,12 @@ function LineEditor({
               <b>{c.weightKg ? `${fmtWeight(c.weightKg)} ${t('stock.kg')}` : '—'}</b>
             </div>
           )}
+          {d.kind === 'sheets' && (
+            <div>
+              <span>{t('orders.form.payable')}</span>
+              <b>{c.payableKg ? `${fmtSum(Number(c.payableKg))} ${t('stock.kg')}` : '—'}</b>
+            </div>
+          )}
           {d.kind === 'rolls' && (
             <div>
               <span>{d.mode === 'count' ? t('orders.form.weightApprox') : t('orders.form.weightPicked')}</span>
@@ -445,7 +460,7 @@ function LineEditor({
             </div>
           )}
           <div>
-            <span>{t('orders.form.price')}</span>
+            <span>{withCutLabel(d) ? t('orders.form.priceCut') : t('orders.form.price')}</span>
             <b>
               {c.unitPrice !== null ? fmtSum(c.unitPrice) : '—'} <span className="unit">{unit}</span>
             </b>

@@ -1,4 +1,4 @@
-import { ROLES, billedWeightKg, sheetsWeightRaw, sumSheets, type Role } from '@mars/shared';
+import { ROLES, payableSheetsKgText, rawKgText, sheetsWeightRaw, sumSheets, type Role } from '@mars/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
@@ -8,7 +8,7 @@ type G = { productId: string; formatId: string };
 
 /**
  * Правила расчёта листов, рулонов и отклонений (Л-1…Л-14, docs/17). Все данные вымышленные.
- * Рулон шириной 100 см, лист 100×100 см, 230 г/м²: 1 лист = 0,23 кг, к оплате 0,231725 кг.
+ * Рулон шириной 100 см, лист 100×100 см, 230 г/м²: 1 лист = 0,23 кг. К оплате — расчётный вес в целых кг (ВР-2, docs/20).
  */
 describe('расчёт листов и отклонения (docs/17)', () => {
   let t: TestApp;
@@ -70,18 +70,18 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     return rows[0].n === 0;
   }
 
-  it('1–3: формула, +0,75 % один раз, целый рулон 800 кг — к оплате 800 кг', async () => {
+  it('1–3 (ВР-2): формула, вес к оплате — целые кг без +0,75 %, целый рулон 800 кг — к оплате 800 кг', async () => {
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: PRICE });
     const [roll] = await inStock(g, ['800', '900']);
     const o = await mgr().post('/api/orders').send({ clientId, lines: [sheetsLine(g, 5000, '62', '104')] }).expect(201);
     const v = await order(o.body.id);
-    expect(v.lines[0]).toMatchObject({ theoreticalKg: '741.520', billedKg: '747.081', sum: sumSheets(sheetsWeightRaw('62', '104', 230, 5000), PRICE) });
+    expect(v.lines[0]).toMatchObject({ theoreticalKg: '741.520', billedKg: '742.000', sum: sumSheets(sheetsWeightRaw('62', '104', 230, 5000), PRICE) });
     const r = await mgr().post('/api/orders').send({ clientId, lines: [{ kind: 'rolls', ...g, unitIds: [roll] }] }).expect(201);
     const rv = await order(r.body.id);
     expect(rv.lines[0]).toMatchObject({ weightKg: '800.0', billedKg: null, sum: 800 * PRICE }); // не 806 кг
   });
 
-  it('4: один рулон для трёх заказов — у каждого своя поправка, расход рулона отдельно от веса к оплате', async () => {
+  it('4: один рулон для трёх заказов — у каждого своё округление, расход рулона отдельно от веса к оплате', async () => {
     const g = await product();
     const [roll] = await inStock(g, ['800']);
     const a = await workshop(g, 652); // 149,96 кг
@@ -91,7 +91,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     await remainder(cut(), roll!, '295').expect(200);
     for (const [o, n] of [[a, 652], [b, 870], [c, 652]] as const) {
       const v = await order(o.id);
-      expect(v.lines[0]).toMatchObject({ billedKg: billedWeightKg(sheetsWeightRaw('100', '100', 230, n)), sum: sum(n) });
+      expect(v.lines[0]).toMatchObject({ billedKg: payableSheetsKgText(sheetsWeightRaw('100', '100', 230, n)), sum: sum(n) });
     }
     // Факт резчика не меняет вес к оплате: сумма считается по количеству
     await fact(cut(), a, '151', 652).expect(200);
@@ -100,7 +100,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     expect(await ledgerOk(g)).toBe(true);
   });
 
-  it('5: один заказ из двух рулонов — остатки вводятся по каждому рулону, поправка один раз', async () => {
+  it('5: один заказ из двух рулонов — остатки вводятся по каждому рулону, округление один раз', async () => {
     const g = await product();
     const [r1, r2] = await inStock(g, ['125', '800']);
     const o = await workshop(g, 652); // 149,96 кг
@@ -110,23 +110,23 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     await remainder(cutter2, r2!, '774').expect(200);
     const v = await order(o.id);
     expect(v.lines[0].cuts.map((c: { usedKg: string }) => c.usedKg)).toEqual(['125.0', '26.0']);
-    // Факт вводит любой из резчиков этой позиции; поправка — один раз к весу заказа
+    // Факт вводит любой из резчиков этой позиции; округление — один раз
     await fact(cutter2, o, '150.5', 652).expect(200);
-    expect((await order(o.id)).lines[0]).toMatchObject({ billedKg: billedWeightKg(sheetsWeightRaw('100', '100', 230, 652)), sum: sum(652), factState: 'ok' });
+    expect((await order(o.id)).lines[0]).toMatchObject({ billedKg: payableSheetsKgText(sheetsWeightRaw('100', '100', 230, 652)), sum: sum(652), factState: 'ok' });
     expect(await ledgerOk(g)).toBe(true);
   });
 
   it('6: отклонение веса ровно 2 кг — в допуске; больше 2 кг — повторная проверка и подтверждение менеджера', async () => {
     const g = await product();
     const [r1, r2] = await inStock(g, ['1000', '1000']);
-    // 4000 листов: к оплате ровно 926,9 кг
+    // 4000 листов: точный теоретический вес 920,000 кг; допуск ±2 кг к нему (ВР-9)
     const ok = await workshop(g, 4000);
     await take(cut(), r1!, [ok.lineId]).expect(204);
-    expect((await fact(cut(), ok, '928.9', 4000).expect(200)).body).toMatchObject({ state: 'ok', diffKg: '2.000' });
+    expect((await fact(cut(), ok, '922', 4000).expect(200)).body).toMatchObject({ state: 'ok', diffKg: '2.000' });
     const o = await workshop(g, 4000);
     await take(cut(), r2!, [o.lineId]).expect(204);
-    // 929,0 кг: +2,1 кг — нужна повторная проверка резчиком
-    expect((await fact(cut(), o, '929', 4000).expect(200)).body).toMatchObject({ state: 'weight_recheck', diffKg: '2.100' });
+    // 922,1 кг: +2,1 кг — нужна повторная проверка резчиком
+    expect((await fact(cut(), o, '922.1', 4000).expect(200)).body).toMatchObject({ state: 'weight_recheck', diffKg: '2.100' });
     let v = await order(o.id);
     expect(v.status).toBe('in_workshop');
     expect(v.lines[0].factState).toBe('weight_recheck');
@@ -134,18 +134,18 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     // Менеджер не подтверждает до повторной проверки
     await mgr().post(`/api/orders/${o.id}/lines/${o.lineId}/confirm-weight`).send({ reason: 'Проверено' }).expect(409);
     // Повторная проверка: снова вне допуска — ждёт решения менеджера
-    expect((await fact(cut(), o, '930.2', 4000).expect(200)).body).toMatchObject({ state: 'weight_confirm', diffKg: '3.300' });
-    await fact(cut(), o, '930.2', 4000).expect(409); // третий ввод невозможен
+    expect((await fact(cut(), o, '923.3', 4000).expect(200)).body).toMatchObject({ state: 'weight_confirm', diffKg: '3.300' });
+    await fact(cut(), o, '923.3', 4000).expect(409); // третий ввод невозможен
     await cut().post(`/api/orders/${o.id}/lines/${o.lineId}/confirm-weight`).send({ reason: 'Сам' }).expect(403);
     await manager2.post(`/api/orders/${o.id}/lines/${o.lineId}/confirm-weight`).send({ reason: 'Чужой' }).expect(404);
     await mgr().post(`/api/orders/${o.id}/lines/${o.lineId}/confirm-weight`).send({ reason: 'Бумага влажная, клиент согласен' }).expect(204);
     v = await order(o.id);
     expect(v.status).toBe('ready');
-    expect(v.lines[0]).toMatchObject({ factState: 'ok', actualKg: '930.2', billedKg: '926.900', sum: sum(4000) });
+    expect(v.lines[0]).toMatchObject({ factState: 'ok', actualKg: '923.3', billedKg: '920.000', sum: sum(4000) });
     // История: первые и исправленные данные, кто и почему
     const facts = v.events.filter((e: { type: string }) => e.type === 'fact');
-    expect(facts.map((e: { data: { kg: string } }) => e.data.kg)).toEqual(['930.2', '929.0']);
-    expect(facts[0].data).toMatchObject({ recheck: true, before: { kg: '929.0', sheets: 4000 } });
+    expect(facts.map((e: { data: { kg: string } }) => e.data.kg)).toEqual(['923.3', '922.1']);
+    expect(facts[0].data).toMatchObject({ recheck: true, before: { kg: '922.1', sheets: 4000 } });
     expect(v.events[0]).toMatchObject({ type: 'weight_confirmed', data: { reason: 'Бумага влажная, клиент согласен' } });
   });
 
@@ -161,7 +161,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     for (const [i, c] of cases.entries()) {
       const o = await workshop(g, 5000);
       await take(cut(), rolls[i]!, [o.lineId]).expect(204);
-      const kg = billedWeightKg(sheetsWeightRaw('100', '100', 230, c.made)).replace(/(\.\d).*/, '$1');
+      const kg = rawKgText(sheetsWeightRaw('100', '100', 230, c.made)).replace(/(\.\d).*/, '$1');
       expect((await fact(cut(), o, kg, c.made).expect(200)).body.state).toBe(c.state);
       const v = await order(o.id);
       if (c.state === 'ok') expect(v.lines[0]).toMatchObject({ billedSheets: c.made, sum: sum(c.made) });
@@ -176,14 +176,14 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     // Клиент принимает факт
     const a = await workshop(g, 5000);
     await take(cut(), r1!, [a.lineId]).expect(204);
-    await fact(cut(), a, '1216.5', 5250).expect(200);
+    await fact(cut(), a, '1207.5', 5250).expect(200);
     await agents.cutter.post(`/api/orders/${a.id}/lines/${a.lineId}/agree-count`).send({ accept: 'actual', note: 'Клиент принял' }).expect(403);
     await mgr().post(`/api/orders/${a.id}/lines/${a.lineId}/agree-count`).send({ accept: 'actual', note: 'Клиент принял 5250' }).expect(204);
     expect((await order(a.id)).lines[0]).toMatchObject({ billedSheets: 5250, sum: sum(5250), factState: 'ok' });
     // Клиент берёт заказанное: 250 листов приходят на склад сами
     const b = await workshop(g, 5000);
     await take(cut(), r2!, [b.lineId]).expect(204);
-    await fact(cut(), b, '1216.5', 5250).expect(200);
+    await fact(cut(), b, '1207.5', 5250).expect(200);
     const res = await Promise.all([
       mgr().post(`/api/orders/${b.id}/lines/${b.lineId}/agree-count`).send({ accept: 'ordered', note: 'Клиенту нужно 5000' }),
       mgr().post(`/api/orders/${b.id}/lines/${b.lineId}/agree-count`).send({ accept: 'ordered', note: 'Клиенту нужно 5000' }),
@@ -201,7 +201,7 @@ describe('расчёт листов и отклонения (docs/17)', () => {
     const [r3] = await inStock(g, ['1400']);
     const c = await workshop(g, 5000);
     await take(cut(), r3!, [c.lineId]).expect(204);
-    await fact(cut(), c, '1112.3', 4800).expect(200);
+    await fact(cut(), c, '1104', 4800).expect(200);
     await mgr().post(`/api/orders/${c.id}/lines/${c.lineId}/agree-count`).send({ accept: 'ordered', note: 'Нет' }).expect(400);
   });
 

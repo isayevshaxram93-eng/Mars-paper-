@@ -142,11 +142,11 @@ describe('финансы', () => {
     await pay(cash(), clientId, sum(5000) * 2).expect(201); // оба заказа оплачены полностью
     // Заказ А: изготовлено 5080 — доплата
     await cut().post(`/api/stock/cutter/${roll}/take`).send({ lineIds: [a.lineId] }).expect(204);
-    await cut().post(`/api/orders/${a.id}/lines/${a.lineId}/fact`).send({ actualKg: '1177.2', actualSheets: 5080 }).expect(200);
+    await cut().post(`/api/orders/${a.id}/lines/${a.lineId}/fact`).send({ actualKg: '1168.4', actualSheets: 5080 }).expect(200);
     expect(await money(a.id)).toMatchObject({ total: sum(5080), paid: sum(5000), left: sum(5080) - sum(5000) });
     // Заказ Б (младший): изготовлено 4920 — переплата идёт на доплату старшего заказа А
     await cut().post(`/api/stock/cutter/${roll2}/take`).send({ lineIds: [b.lineId] }).expect(204);
-    await cut().post(`/api/orders/${b.id}/lines/${b.lineId}/fact`).send({ actualKg: '1140.1', actualSheets: 4920 }).expect(200);
+    await cut().post(`/api/orders/${b.id}/lines/${b.lineId}/fact`).send({ actualKg: '1131.6', actualSheets: 4920 }).expect(200);
     const over = sum(5000) - sum(4920);
     const extra = sum(5080) - sum(5000);
     expect(await money(b.id)).toMatchObject({ total: sum(4920), paid: sum(4920), left: 0 });
@@ -368,7 +368,7 @@ describe('финансы', () => {
     const lineId = (await order(o.body.id)).lines[0].id;
     await cut().post(`/api/stock/cutter/${roll}/take`).send({ lineIds: [lineId] }).expect(204);
     const made = 1000 + extra;
-    const kg = (Math.round(0.231725 * made * 10) / 10).toFixed(1);
+    const kg = (Math.round(0.23 * made * 10) / 10).toFixed(1); // точный теоретический вес (ВР-9)
     await cut().post(`/api/orders/${o.body.id}/lines/${lineId}/fact`).send({ actualKg: kg, actualSheets: made }).expect(200);
     await mgr().post(`/api/orders/${o.body.id}/lines/${lineId}/agree-count`).send({ accept: 'ordered', note: 'Клиенту нужно 1000' }).expect(204);
     await cut().post(`/api/stock/cutter/${roll}/remainder`).send({ remainderKg: '100' }).expect(200);
@@ -376,7 +376,7 @@ describe('финансы', () => {
     return list.find((b: { orderNumber: string; sheets: number }) => b.sheets === extra && b.orderNumber === (list.find((x: { sheets: number }) => x.sheets === extra) ?? {}).orderNumber).id as string;
   }
 
-  it('готовые партии: только целиком, можно объединять; по текущей цене с +0,75 %; одну партию дважды не продать (Л-8, Л-9, решения 1, 14)', async () => {
+  it('готовые партии: только целиком, можно объединять; по текущей цене с резкой, вес к оплате — целые кг (ВР-12); одну партию дважды не продать (Л-8, Л-9, решения 1, 14)', async () => {
     const clientId = await newClient();
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 15_000 }, SIZE);
     const a = await makeBatch(g, clientId, 200);
@@ -419,7 +419,7 @@ describe('финансы', () => {
     expect(v.lines[0]).toMatchObject({ batchSheets: 200, reservedKg: '69.0', sum: sheetSum(500) });
     await mgr().post(`/api/orders/${o}/workshop`).expect(204);
     await cut().post(`/api/stock/cutter/${roll}/take`).send({ lineIds: [v.lines[0].id] }).expect(204);
-    await cut().post(`/api/orders/${o}/lines/${v.lines[0].id}/fact`).send({ actualKg: '71.8', actualSheets: 310 }).expect(200);
+    await cut().post(`/api/orders/${o}/lines/${v.lines[0].id}/fact`).send({ actualKg: '71.3', actualSheets: 310 }).expect(200);
     v = await order(o);
     expect(v.lines[0]).toMatchObject({ factState: 'ok', billedSheets: 510, sum: sheetSum(510) });
     expect(v.status).toBe('ready');
@@ -433,7 +433,7 @@ describe('финансы', () => {
     await mgr().post('/api/orders').send({ clientId, lines: [{ ...sheetsLine(g, 200, SIZE, SIZE), batchIds: [a] }] }).expect(409);
   });
 
-  it('резка целого рулона для одного клиента: к оплате 100 % веса рулона, без +0,75 % (решения 5, 6)', async () => {
+  it('резка целого рулона для одного клиента: к оплате 100 % веса рулона по цене с резкой (решения 5, 6, ВР-6)', async () => {
     const clientId = await newClient();
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 10_000 });
     const [roll] = await inStock(g, ['800']);
@@ -463,7 +463,7 @@ describe('финансы', () => {
     await mgr().post(`/api/orders/${o}/workshop`).expect(204);
     const lineId = (await order(o)).lines[0].id;
     await cut().post(`/api/stock/cutter/${r1}/take`).send({ lineIds: [lineId] }).expect(204);
-    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '1112.3', actualSheets: 4800 }).expect(200);
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '1104', actualSheets: 4800 }).expect(200);
     await cut().post(`/api/stock/cutter/${r1}/remainder`).send({ remainderKg: '190' }).expect(200);
     await mgr().post(`/api/orders/${o}/lines/${lineId}/agree-count`).send({ accept: 'recut', note: 'Клиент ждёт ещё 200 листов' }).expect(204);
     let v = await order(o);
@@ -471,7 +471,7 @@ describe('финансы', () => {
     expect(v.status).toBe('in_workshop');
     // Резчик дорезает 200 листов из другого рулона и вводит только новые
     await cut().post(`/api/stock/cutter/${r2}/take`).send({ lineIds: [lineId] }).expect(204);
-    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '46.3', actualSheets: 200 }).expect(200);
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '46', actualSheets: 200 }).expect(200);
     v = await order(o);
     expect(v.lines[0]).toMatchObject({ factState: 'ok', actualSheets: 5000, billedSheets: 5000, sum: sheetSum(5000) });
     expect(v.status).toBe('ready');

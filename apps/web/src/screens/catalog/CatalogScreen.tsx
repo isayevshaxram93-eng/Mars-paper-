@@ -1,5 +1,6 @@
 import {
   CATEGORIES,
+  hasCutPrice,
   hasDensity,
   hasPermission,
   managerFloor,
@@ -53,6 +54,11 @@ function PriceCell({ price, unit, bare }: { price: PriceInfo | null; unit: strin
     <span className="money">
       {fmtSum(price.basePrice)}
       <span className={bare ? "unit only-m" : "unit"}> {t("catalog.sum")} {unit}</span>
+      {price.cut && (
+        <span className="cl sub">
+          {t('catalog.card.cutShort')}: {fmtSum(price.cut.basePrice)}
+        </span>
+      )}
     </span>
   );
 }
@@ -68,11 +74,14 @@ function PriceForm({
   formatId,
   current,
   onDone,
+  withCut = false,
 }: {
   productId: string;
   formatId: string | null;
   current: PriceInfo | null;
   onDone: () => void;
+  /** Рулонная бумага: вторая цена — с резкой (ВР-4). */
+  withCut?: boolean;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -81,6 +90,10 @@ function PriceForm({
   const [min, setMin] = useState(current?.minPrice != null ? String(current.minPrice) : '');
   const [minQty, setMinQty] = useState(current?.minQtyForDiscount ?? '');
   const [reason, setReason] = useState('');
+  const [cBase, setCBase] = useState(current?.cut ? String(current.cut.basePrice) : '');
+  const [cDisc, setCDisc] = useState(current?.cut?.maxDiscount != null ? String(current.cut.maxDiscount) : '0');
+  const [cMin, setCMin] = useState(current?.cut?.minPrice != null ? String(current.cut.minPrice) : '');
+  const cut = withCut && cBase.trim() ? { basePrice: parseSum(cBase) ?? Number.NaN, maxDiscount: parseSum(cDisc) ?? 0, minPrice: parseSum(cMin) } : null;
   const terms = {
     basePrice: parseSum(base) ?? Number.NaN,
     maxDiscount: parseSum(disc) ?? 0,
@@ -88,8 +101,13 @@ function PriceForm({
     minQtyForDiscount: minQty.trim().replace(',', '.') || null,
   };
   const problem = base ? (Number.isNaN(terms.basePrice) || Number.isNaN(terms.maxDiscount) || Number.isNaN(terms.minPrice ?? 0) ? 'not_whole' : priceTermsProblem(terms)) : null;
+  const cutProblem = cut
+    ? Number.isNaN(cut.basePrice) || Number.isNaN(cut.maxDiscount) || Number.isNaN(cut.minPrice ?? 0)
+      ? 'not_whole'
+      : priceTermsProblem({ ...cut, minQtyForDiscount: null })
+    : null;
   const save = useMutation({
-    mutationFn: () => api.setPrice(productId, { ...terms, formatId, expectedEntryId: current?.entryId ?? null, reason: reason || null }),
+    mutationFn: () => api.setPrice(productId, { ...terms, formatId, expectedEntryId: current?.entryId ?? null, reason: reason || null, ...(withCut ? { cut } : {}) }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['catalog'] });
       await qc.invalidateQueries({ queryKey: ['priceHistory', productId] });
@@ -115,6 +133,7 @@ function PriceForm({
       }}
       noValidate
     >
+      {withCut && <h4 className="price-kind">{t('catalog.card.plainTitle')}</h4>}
       <div className="form-1col">
         <Field label={t('catalog.card.basePrice')}>{(id) => sumInput(id, base, setBase)}</Field>
         <Field label={t('catalog.card.maxDiscount')} hint={t('catalog.card.maxDiscountHint')}>
@@ -131,6 +150,27 @@ function PriceForm({
           )}
         </Field>
       </div>
+      {!problem && base && withCut && <p className="muted small">{t('catalog.card.floorLine', { price: fmtSum(managerFloor(terms)) })}</p>}
+      {withCut && (
+        <>
+          <h4 className="price-kind">{t('catalog.card.cutTitle')}</h4>
+          <div className="form-1col">
+            <Field label={t('catalog.card.cutPrice')} hint={t('catalog.card.cutHint')}>
+              {(id, d) => sumInput(id, cBase, setCBase, d)}
+            </Field>
+            <Field label={t('catalog.card.maxDiscount')}>{(id) => sumInput(id, cDisc, setCDisc)}</Field>
+            <Field label={t('catalog.card.minPrice')}>{(id) => sumInput(id, cMin, setCMin)}</Field>
+          </div>
+          {cutProblem ? (
+            <p className="err" role="alert">
+              <Icon name="alert" />
+              {t('catalog.card.cutTitle')}: {t(`catalog.problems.${cutProblem}`)}
+            </p>
+          ) : (
+            cut && <p className="muted small">{t('catalog.card.floorLine', { price: fmtSum(managerFloor(cut)) })}</p>
+          )}
+        </>
+      )}
       <Field label={<>{t('catalog.card.reason')} <span className="opt">— {t('clients.form.optional')}</span></>}>
         {(id) => (
           <div className="inp">
@@ -144,12 +184,12 @@ function PriceForm({
           {t(`catalog.problems.${problem}`)}
         </p>
       ) : (
-        base && <p className="muted small">{t('catalog.card.floorLine', { price: fmtSum(managerFloor(terms)) })}</p>
+        base && !withCut && <p className="muted small">{t('catalog.card.floorLine', { price: fmtSum(managerFloor(terms)) })}</p>
       )}
       {save.error instanceof ApiError && save.error.code === 'CONFLICT' && <p className="err">{t('catalog.card.conflict')}</p>}
       <ErrorNote error={err} />
       <div className="row-btns">
-        <button type="submit" className="btn primary" disabled={!base || !!problem || save.isPending}>
+        <button type="submit" className="btn primary" disabled={!base || !!problem || !!cutProblem || save.isPending}>
           {t('common.save')}
         </button>
         <button type="button" className="btn" onClick={onDone}>
@@ -161,11 +201,12 @@ function PriceForm({
 }
 
 /** Условия цены: основная цена, скидка, граница для менеджера. */
-function PriceBlock({ price, unit, seller }: { price: PriceInfo | null; unit: string; seller: boolean }) {
+function PriceBlock({ price, unit, seller, withCut = false }: { price: PriceInfo | null; unit: string; seller: boolean; withCut?: boolean }) {
   const { t, i18n } = useTranslation();
   if (!price) return <p className="muted small">{t('catalog.noPrice')}</p>;
   return (
     <div className="price-block">
+      {withCut && <h4 className="price-kind">{t('catalog.card.plainTitle')}</h4>}
       <p className="price-big">
         {fmtSum(price.basePrice)} <span className="unit">{t('catalog.sum')} {unit}</span>
       </p>
@@ -194,6 +235,40 @@ function PriceBlock({ price, unit, seller }: { price: PriceInfo | null; unit: st
             </dd>
           </div>
         </dl>
+      )}
+      {withCut && (
+        <>
+          <h4 className="price-kind">{t('catalog.card.cutTitle')}</h4>
+          {price.cut ? (
+            <>
+              <p className="price-big">
+                {fmtSum(price.cut.basePrice)} <span className="unit">{t('catalog.sum')} {unit}</span>
+              </p>
+              {seller && price.cut.managerFloor !== null && (
+                <dl className="kv">
+                  <div>
+                    <dt>{t('catalog.cols.maxDiscount')}</dt>
+                    <dd>{fmtSum(price.cut.maxDiscount ?? 0)} {t('catalog.sum')}</dd>
+                  </div>
+                  {price.cut.minPrice !== null && (
+                    <div>
+                      <dt>{t('journal.fields.minPrice')}</dt>
+                      <dd>{fmtSum(price.cut.minPrice)} {t('catalog.sum')}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>{t('catalog.cols.floor')}</dt>
+                    <dd>
+                      <b>{fmtSum(price.cut.managerFloor)} {t('catalog.sum')}</b>
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </>
+          ) : (
+            <p className="muted small">{t('catalog.card.noCut')}</p>
+          )}
+        </>
       )}
       <p className="cl">
         {t('catalog.card.since', { date: formatDateTime(price.since, i18n.language) })}
@@ -299,6 +374,9 @@ function History({ product }: { product: CatalogProduct }) {
                     h.massChange ? t('catalog.card.mass') : null,
                     `${t('catalog.cols.maxDiscount')}: ${fmtSum(h.maxDiscount)}`,
                     h.minPrice !== null ? `${t('journal.fields.minPrice')}: ${fmtSum(h.minPrice)}` : null,
+                    h.cutPrice !== null
+                      ? `${t('catalog.card.cutShort')}: ${fmtSum(h.cutPrice)}, ${t('catalog.cols.maxDiscount').toLowerCase()} ${fmtSum(h.cutMaxDiscount ?? 0)}${h.cutMinPrice !== null ? `, ${t('journal.fields.minPrice').toLowerCase()} ${fmtSum(h.cutMinPrice)}` : ''}`
+                      : null,
                     h.reason,
                   ]
                     .filter(Boolean)
@@ -347,7 +425,7 @@ function ProductCard({ product, me, onBack }: { product: CatalogProduct; me: Me;
             </span>
           )}
         </div>
-        <p className="muted small">{sheets ? t('catalog.rulesSheets') : t('catalog.rules')}</p>
+        <p className="muted small">{sheets ? t('catalog.rulesSheets') : hasCutPrice(product.category) ? t('catalog.rulesRoll') : t('catalog.rules')}</p>
       </div>
 
       {!sheets && (
@@ -363,9 +441,9 @@ function ProductCard({ product, me, onBack }: { product: CatalogProduct; me: Me;
           }
         >
           {editing === 'product' ? (
-            <PriceForm productId={product.id} formatId={null} current={product.price} onDone={() => setEditing(null)} />
+            <PriceForm productId={product.id} formatId={null} current={product.price} onDone={() => setEditing(null)} withCut={hasCutPrice(product.category)} />
           ) : (
-            <PriceBlock price={product.price} unit={unit} seller={seller} />
+            <PriceBlock price={product.price} unit={unit} seller={seller} withCut={hasCutPrice(product.category)} />
           )}
         </Sec>
       )}
@@ -683,7 +761,7 @@ export function CatalogScreen({ me, panel, setPanel }: { me: Me; panel: CatalogP
             <span>{t('catalog.showInactive')}</span>
           </label>
         )}
-        {view === 'prices' && <p className="pb muted small rules">{sheets ? t('catalog.rulesSheets') : t('catalog.rules')}</p>}
+        {view === 'prices' && <p className="pb muted small rules">{sheets ? t('catalog.rulesSheets') : hasCutPrice(category) ? t('catalog.rulesRoll') : t('catalog.rules')}</p>}
         {view === 'prices' && list.isPending && <p className="pb muted">{t('common.loading')}</p>}
         {view === 'prices' && <ErrorNote error={list.error} />}
         {view === 'prices' && list.isSuccess && rows.length === 0 && <p className="pb muted">{search ? t('catalog.emptySearch') : t('catalog.empty')}</p>}

@@ -185,24 +185,32 @@ export function sheetsWeightRaw(widthCm: string, lengthCm: string, gsm: number, 
   return tenths(widthCm) * tenths(lengthCm) * BigInt(gsm) * BigInt(sheets);
 }
 
-/** Поправка к весу к оплате обычного заказа на листы: +0,75 % (Л-1). Применяется один раз на позицию. */
-export const BILLING_FACTOR = { num: 10075n, den: 10000n } as const;
+/** Единица точного теоретического веса: 1 кг = 10⁹ (sheetsWeightRaw). */
+export const RAW_KG = 1_000_000_000n;
 
-/** Вес к оплате в единицах 10⁻¹³ кг: точный теоретический вес × 1,0075, без округления. */
-export function billedWeightRaw(theoreticalRaw: bigint): bigint {
-  return theoreticalRaw * BILLING_FACTOR.num;
+/**
+ * Вес листов к оплате (ВР-2, ВР-3, docs/20): точный теоретический вес, округлённый один раз до
+ * **целого кг** — 0,5 кг и больше вверх. Поправки +0,75 % нет (ВР-1). 427,8 → 428; 427,5 → 428; 427,2 → 427.
+ */
+export function payableSheetsKg(theoreticalRaw: bigint): bigint {
+  if (theoreticalRaw < 0n) throw new Error('Вес не бывает отрицательным');
+  const q = theoreticalRaw / RAW_KG;
+  return (theoreticalRaw % RAW_KG) * 2n >= RAW_KG ? q + 1n : q;
 }
 
-/** Единица веса к оплате: 1 кг = 10¹³. */
-export const BILLED_KG = 10_000_000_000_000n;
+/** Вес листов к оплате строкой «428.000» — для хранения в базе (numeric(12,3)). */
+export function payableSheetsKgText(theoreticalRaw: bigint): string {
+  return `${payableSheetsKg(theoreticalRaw)}.000`;
+}
 
-/** Вес к оплате строкой с тремя знаками, половина — вверх: 150 кг → «151.125». */
-export function billedWeightKg(theoreticalRaw: bigint): string {
-  const raw = billedWeightRaw(theoreticalRaw);
-  const unit = BILLED_KG / 1000n;
-  const g = raw / unit + ((raw % unit) * 2n >= unit ? 1n : 0n);
+/** Точный теоретический вес строкой с тремя знаками: 427 800 000 000 → «427.800». */
+export function rawKgText(raw: bigint): string {
+  const unit = RAW_KG / 1000n;
+  const neg = raw < 0n;
+  const abs = neg ? -raw : raw;
+  const g = abs / unit + ((abs % unit) * 2n >= unit ? 1n : 0n);
   const s = g.toString().padStart(4, '0');
-  return `${s.slice(0, -3)}.${s.slice(-3)}`;
+  return `${neg && g > 0n ? '-' : ''}${s.slice(0, -3)}.${s.slice(-3)}`;
 }
 
 // ---------- Ответы сервера ----------
@@ -222,7 +230,26 @@ export interface PriceInfo {
   managerFloor: number | null;
   since: string;
   by: string | null;
+  /** Цена с резкой (ВР-4, docs/20): своя цена, скидка, минимум и нижний предел; null — не задана. */
+  cut: CutPriceInfo | null;
 }
+
+export interface CutPriceInfo {
+  basePrice: number;
+  maxDiscount: number | null;
+  minPrice: number | null;
+  managerFloor: number | null;
+}
+
+/** Цена с резкой при сохранении цены (ВР-4): своя цена, максимальная скидка и минимальная цена. */
+export interface CutPriceTerms {
+  basePrice: number;
+  maxDiscount: number;
+  minPrice: number | null;
+}
+
+/** Товары, у которых бывает цена с резкой: рулонная бумага (листы и рулон с резкой). */
+export const hasCutPrice = (c: Category): boolean => c === 'roll_paper';
 
 export interface CatalogFormat {
   id: string;
@@ -258,6 +285,9 @@ export interface PriceHistoryEntry {
   minQtyForDiscount: string | null;
   reason: string | null;
   massChange: boolean;
+  cutPrice: number | null;
+  cutMaxDiscount: number | null;
+  cutMinPrice: number | null;
 }
 
 export interface CatalogRefs {

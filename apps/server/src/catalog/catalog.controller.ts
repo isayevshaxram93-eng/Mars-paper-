@@ -63,6 +63,11 @@ const PriceBody = z.object({
     .transform((v) => v || null),
   expectedEntryId: z.string().regex(/^\d{1,19}$/).nullish().transform((v) => v ?? null),
   reason: z.string().trim().max(300).nullish().transform((v) => v || null),
+  // Цена с резкой (ВР-4): не передана — остаётся прежней; null — снять.
+  cut: z
+    .object({ basePrice: wholeSum, maxDiscount: wholeSum, minPrice: wholeSum.nullish().transform((v) => v ?? null) })
+    .nullable()
+    .optional(),
 });
 const MassBody = z
   .object({
@@ -74,6 +79,7 @@ const MassBody = z
     mode: z.enum(['percent', 'price']),
     value: z.union([z.string().regex(PERCENT_PATTERN), wholeSum]),
     expected: z.record(z.string(), z.string()).optional(),
+    target: z.enum(['plain', 'cut']).default('plain'),
   })
   .refine((v) => (v.mode === 'percent' ? typeof v.value === 'string' && Number(v.value) >= -90 && Number(v.value) <= 1000 : typeof v.value === 'number' && v.value > 0), {
     path: ['value'],
@@ -173,6 +179,7 @@ export class CatalogController {
       b.expectedEntryId,
       b.reason,
       ip,
+      b.cut,
     );
     return { entryId };
   }
@@ -182,7 +189,7 @@ export class CatalogController {
   @HttpCode(200)
   preview(@CurrentAuth() ctx: AuthContext, @Body() body: unknown) {
     const b = parseBody(MassBody, body);
-    return this.catalog.massPreview(b, b.mode === "percent" ? { mode: "percent", value: String(b.value) } : { mode: "price", value: Number(b.value) }, ctx.user.locale);
+    return this.catalog.massPreview(b, b.mode === "percent" ? { mode: "percent", value: String(b.value) } : { mode: "price", value: Number(b.value) }, ctx.user.locale, b.target);
   }
 
   @Post('mass-change/apply')
@@ -196,6 +203,7 @@ export class CatalogController {
       b.mode === 'percent' ? { mode: 'percent', value: String(b.value) } : { mode: 'price', value: Number(b.value) },
       b.expected ?? {},
       ip,
+      b.target,
     );
     return { changed };
   }

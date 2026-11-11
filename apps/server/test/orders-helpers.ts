@@ -5,7 +5,7 @@ import type { Agent } from './helpers';
 export async function pricedProduct(
   gm: Agent,
   category: 'roll_paper' | 'laminate' | 'china_sheets' = 'roll_paper',
-  terms: { basePrice?: number; maxDiscount?: number; minPrice?: number | null; minQtyForDiscount?: string | null } = {},
+  terms: { basePrice?: number; maxDiscount?: number; minPrice?: number | null; minQtyForDiscount?: string | null; cut?: { basePrice: number; maxDiscount: number; minPrice: number | null } | null } = {},
   widthCm = '62',
 ) {
   const p = await gm
@@ -24,6 +24,10 @@ export async function pricedProduct(
       maxDiscount: terms.maxDiscount ?? 500,
       minPrice: terms.minPrice ?? null,
       minQtyForDiscount: terms.minQtyForDiscount ?? null,
+      // Цена с резкой (ВР-4): по умолчанию — те же условия, что без резки; null — не задана.
+      ...(category === 'roll_paper'
+        ? { cut: terms.cut === undefined ? { basePrice: terms.basePrice ?? 15_000, maxDiscount: terms.maxDiscount ?? 500, minPrice: terms.minPrice ?? null } : terms.cut }
+        : {}),
     })
     .expect(201);
   return { productId: p.body.id as string, formatId: f.body.id as string };

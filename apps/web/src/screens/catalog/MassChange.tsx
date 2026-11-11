@@ -17,6 +17,9 @@ export function MassChange({ category, products, onDone }: { category: Category;
   const [typeId, setTypeId] = useState('');
   const [density, setDensity] = useState('');
   const [mode, setMode] = useState<'percent' | 'price'>('percent');
+  // Какая цена меняется (ВР-4): без резки или с резкой — только у рулонной бумаги.
+  const [target, setTarget] = useState<'plain' | 'cut'>('plain');
+  const twoPrices = category === 'roll_paper';
   const [value, setValue] = useState('');
   const [rows, setRows] = useState<MassChangeRow[] | null>(null);
   const [done, setDone] = useState<number | null>(null);
@@ -40,6 +43,7 @@ export function MassChange({ category, products, onDone }: { category: Category;
     ...(density ? { densityGsm: Number(density) } : {}),
     mode,
     value: mode === 'percent' ? normalized : (parseSum(value) as number),
+    target: twoPrices ? target : 'plain',
   });
   const reset = () => {
     setRows(null);
@@ -98,6 +102,28 @@ export function MassChange({ category, products, onDone }: { category: Category;
           {category !== 'laminate' &&
             select(t('catalog.form.density'), density, setDensity, t('catalog.mass.allDensities'), opts.densities.map((d) => ({ value: String(d), label: `${d} ${t('catalog.gsm')}` })))}
         </div>
+        {twoPrices && (
+          <div className="fld">
+            <span className="lbl" id="mc-target">
+              {t('catalog.mass.target')}
+            </span>
+            <div className="seg-ctl" role="group" aria-labelledby="mc-target">
+              {(['plain', 'cut'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={target === m}
+                  onClick={() => {
+                    setTarget(m);
+                    reset();
+                  }}
+                >
+                  {t(`catalog.mass.targets.${m}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="fld">
           <span className="lbl" id="mc-mode">
             {t('catalog.mass.mode')}
