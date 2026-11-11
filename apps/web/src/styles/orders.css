@@ -90,8 +90,13 @@
   line-height: 1.3;
 }
 .client-list {
+  align-self: stretch;
+  max-width: 480px;
   border: 1px solid var(--rule);
   border-radius: var(--r);
+}
+.client-list .item {
+  padding: 8px 12px;
 }
 .client-list:empty {
   display: none;
@@ -488,4 +493,10 @@
 }
 .legacy-note .btn {
   margin-top: 6px;
+}
+
+/* Поиск клиента в форме заказа: поле на всю ширину строки (до 480 px), подсказка не обрезается. */
+.order-form .stack-sm > .search {
+  align-self: stretch;
+  max-width: 480px;
 }

@@ -460,7 +460,7 @@ function LineEditor({
             </div>
           )}
           <div>
-            <span>{withCutLabel(d) ? t('orders.form.priceCut') : t('orders.form.price')}</span>
+            <span>{withCutLabel(d) ? t('orders.form.priceCut') : d.category === 'roll_paper' ? t('orders.form.pricePlain') : t('orders.form.price')}</span>
             <b>
               {c.unitPrice !== null ? fmtSum(c.unitPrice) : '—'} <span className="unit">{unit}</span>
             </b>
@@ -603,7 +603,18 @@ function FormBody({
     refetchInterval: 30_000,
   });
   const rows = stock.data ?? [];
-  const calcs = lines.map((d) => calc(d, products, rows, own, t));
+  // Одинаковые листы двумя позициями дали бы два округления веса (ВР-3): вторая позиция помечается сразу, до сохранения.
+  const sheetKey = (d: Draft) => {
+    const w = size(d.width);
+    const l = size(d.length);
+    return d.kind === 'sheets' && d.productId && d.formatId && w && l ? [d.productId, d.formatId, ...[Number(w), Number(l)].sort((a, b) => a - b)].join('|') : null;
+  };
+  const calcs = lines.map((d, i) => {
+    const c = calc(d, products, rows, own, t);
+    const k = sheetKey(d);
+    const first = k ? lines.findIndex((x) => sheetKey(x) === k) : i;
+    return first < i ? { ...c, sum: null, payableKg: null, problem: t('orders.form.duplicateLine', { n: first + 1 }) } : c;
+  });
   const manager = !hasPermission(me, 'approvals.decide');
   const set = (k: string, patch: Partial<Draft>) => setLines((ls) => ls.map((l) => (l.key === k ? { ...l, ...patch } : l)));
 

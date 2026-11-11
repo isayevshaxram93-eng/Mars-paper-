@@ -733,6 +733,8 @@ export const uzLatn: Messages = {
       noPrice: 'Tovarning narxi yoʻq. Narxni bosh menejer belgilaydi.',
       noCutPrice: 'Tovarning kesilgan narxi yoʻq — varaq va kesish sotilmaydi. Narxni bosh menejer belgilaydi.',
       payable: 'Toʻlovga (butun kg)',
+      duplicateLine: 'Xuddi shunday varaqlar {{n}}-pozitsiyada bor. Miqdorni bitta pozitsiyaga birlashtiring — vazn bir marta yaxlitlanadi.',
+      pricePlain: 'Kesilmagan narx',
       priceCut: 'Kesilgan narx',
       badDiscount: 'Chegirma — narxdan kichik butun soʻm.',
       tooWide: 'Varaq {{cm}} sm rulondan keng.',
