@@ -522,7 +522,8 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
       {refundDone && (
         <p className="ok-note" role="status">
           <Icon name="check" />
-          {t(f.can.decideRefund ? 'fin.refundDoneApproved' : 'fin.refundDone', { number: refundDone })}
+          {/* Замечание №9: сообщение — по роли автора запроса; правила согласования не меняются (docs/22, docs/23). */}
+          {t(me.role === 'owner' ? 'fin.refundDoneOwner' : me.role === 'chief_manager' ? 'fin.refundDoneChief' : 'fin.refundDone', { number: refundDone })}
         </p>
       )}
       {f.can.requestRefund && f.advance - f.refundsPending > 0 && !refund && (

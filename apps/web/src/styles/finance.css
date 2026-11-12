@@ -2,6 +2,10 @@
 .client-money {
   display: grid;
   gap: 14px;
+  /* Замечание №10: число колонок плиток зависит от ширины самой карточки денег, а не окна —
+     в «Оплатах» она занимает правую половину экрана, в карточке клиента — почти всю ширину. */
+  container-type: inline-size;
+  container-name: money;
 }
 .money-tiles {
   display: grid;
@@ -29,12 +33,29 @@
 }
 .money-tiles .tile .lbl {
   font-size: 13px;
+  line-height: 1.3;
   color: var(--ink-2);
+  /* Длинные названия переносятся по словам, а не обрезаются (RU и UZ). */
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
 .money-tiles .tile .money {
-  font-size: 18px;
+  /* Сумма не переносится внутри числа и не обрезается: в узкой плитке шрифт уменьшается
+     (от 15 до 18 px по ширине карточки денег), «сум» при нехватке места уходит на новую строку. */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 4px;
+  white-space: normal;
+  font-size: clamp(15px, 3.4cqi, 18px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  align-self: end;
+}
+.money-tiles .tile .money .unit {
+  margin-left: 0;
+  white-space: nowrap;
 }
 .money-tiles .tile.bad {
   border-color: var(--bad);
@@ -128,15 +149,26 @@
 .back-link {
   margin-bottom: 8px;
 }
-@media (max-width: 760px) {
-  .money-tiles,
-  .money-tiles.small,
+/* Узкая карточка денег (правая панель «Оплат» на ноутбуке, планшет): состояние — 2 × 2, движение — 3 в ряд. */
+@container money (max-width: 760px) {
+  .money-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* Совсем узкая (телефон): всё по 2 в ряд, нечётная последняя плитка — на всю ширину. */
+@container money (max-width: 520px) {
   .money-tiles.six {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  /* Нечётная последняя плитка на телефоне — на всю ширину. */
   .money-tiles.six .tile:last-child:nth-child(odd) {
     grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  /* Плитки вне карточки денег (долги, отчёты, заказ) — по ширине окна, как раньше. */
+  .money-tiles,
+  .money-tiles.small {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .money-t th:nth-child(2),
   .money-t td:nth-child(2) {
