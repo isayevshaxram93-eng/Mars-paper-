@@ -18,6 +18,8 @@ export const mgUz: Widen<typeof mgRu> = {
     lead: 'Oʻzgarishlar faqat yangi amallarga taʼsir qiladi: rasmiylashtirilgan buyurtmalar, hujjatlar va toʻlovlar oʻzgarmaydi. Har bir oʻzgarish jurnalga yoziladi.',
     company: 'Kompaniya rekvizitlari',
     companyLead: 'Hisob va yuk xatlarida chop etiladi. Hujjat rasmiylashtirilgan paytdagi rekvizitlarni saqlaydi.',
+    companyEmpty: 'Rekvizitlar toʻldirilmagan: hisob va yuk xatlarida «Kompaniya rekvizitlari toʻldirilmagan» ogohlantirishi chop etiladi. Kompaniyaning haqiqiy rekvizitlarini kiriting va saqlang.',
+    companyMissing: 'Toʻldirilmagan: {{fields}}. Bu qatorlar yangi hujjatlarda chop etilmaydi.',
     f: {
       name: 'Kompaniya nomi',
       address: 'Manzil',

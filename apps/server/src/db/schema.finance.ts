@@ -70,7 +70,11 @@ export const paymentAllocations = pgTable(
   ],
 );
 
-/** Возврат денег клиенту (Р-08, таблица прав ТЗ): запрос менеджера → решение ГМ → выплата кассира или бухгалтера. */
+/**
+ * Возврат аванса клиенту (Р-08; замечание приёмки №1): запрос менеджера или бухгалтера (сумма, способ, причина) →
+ * решение ГМ или владельца (только после него аванс уменьшается) → выплата кассира или бухгалтера.
+ * Ошибочный возврат исправляется обратной операцией (reversed) — запись и её история остаются.
+ */
 export const refunds = pgTable(
   'refunds',
   {
@@ -90,6 +94,9 @@ export const refunds = pgTable(
     decisionNote: text('decision_note'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     paidBy: uuid('paid_by').references(() => users.id),
+    reversedAt: timestamp('reversed_at', { withTimezone: true }),
+    reversedBy: uuid('reversed_by').references(() => users.id),
+    reverseReason: text('reverse_reason'),
     idempotencyKey: text('idempotency_key'),
   },
   (t) => [
@@ -98,7 +105,10 @@ export const refunds = pgTable(
     index('refunds_client_idx').on(t.clientId),
     index('refunds_status_idx').on(t.status),
     check('refunds_amount_check', sql`${t.amount} > 0`),
-    check('refunds_status_check', sql`${t.status} in ('requested', 'approved', 'rejected', 'paid') and (${t.status} = 'paid') = (${t.method} is not null)`),
+    check(
+      'refunds_status_check',
+      sql`${t.status} in ('requested', 'approved', 'rejected', 'paid', 'reversed') and (${t.status} <> 'paid' or ${t.method} is not null) and (${t.status} = 'reversed') = (${t.reverseReason} is not null)`,
+    ),
     check('refunds_method_check', sql`${t.method} is null or ${t.method} in ('cash', 'bank', 'card')`),
   ],
 );

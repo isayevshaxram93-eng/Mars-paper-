@@ -167,6 +167,7 @@ export const AUDIT_ACTIONS = [
   'finance.refund_requested',
   'finance.refund_decided',
   'finance.refund_paid',
+  'finance.refund_reversed',
   'finance.credit_set',
   'order.credit_requested',
   'order.credit_decided',

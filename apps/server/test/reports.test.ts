@@ -141,7 +141,7 @@ describe('отчёты, должники и напоминания', () => {
     const p2 = (await pay(clientId, 250_000, 'bank', agents.accountant)).body;
     await agents.accountant.post(`/api/finance/payments/${p2.id}/cancel`).send({ reason: 'Ошибка суммы' }).expect(204);
     const r = (await rep(agents.accountant, 'payments', `&clientId=${clientId}`).expect(200)).body;
-    expect(r.summary.map((s: { value: number }) => s.value)).toEqual([100_000, 250_000, 0]);
+    expect(r.summary.map((s: { value: number }) => s.value)).toEqual([100_000, 250_000, 0, 0]);
     expect(r.sections[0].rows.find((x: { id: string }) => x.id === 'cash').amount).toBe(100_000);
     expect(r.sections[3].rows[0]).toMatchObject({ amount: 250_000, reason: 'Ошибка суммы' });
   });

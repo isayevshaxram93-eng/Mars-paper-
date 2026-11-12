@@ -98,12 +98,24 @@ export class FinanceService {
     return rows.map((r) => toRow(r as Record<string, unknown>));
   }
 
-  /** Аванс: оплаты − возвраты (запрошенные, одобренные, выплаченные) − зачтено в заказы. */
+  /**
+   * Аванс: оплаты − возвраты (подтверждённые и выплаченные) − зачтено в заказы.
+   * Запрос на возврат до подтверждения аванс не уменьшает (замечание приёмки №1, п. 4);
+   * возврат, исправленный обратной операцией, тоже не вычитается.
+   */
   private async available(tx: Tx, clientId: string): Promise<number> {
     const { rows } = await tx.execute<{ v: string }>(sql`
       select (coalesce((select sum(amount) from payments where client_id = ${clientId} and status = 'posted'), 0)
-            - coalesce((select sum(amount) from refunds where client_id = ${clientId} and status in ('requested', 'approved', 'paid')), 0)
+            - coalesce((select sum(amount) from refunds where client_id = ${clientId} and status in ('approved', 'paid')), 0)
             - coalesce((select sum(amount) from payment_allocations where client_id = ${clientId}), 0))::bigint as v`);
+    return n(rows[0]!.v);
+  }
+
+  /** Сумма запросов на возврат, ждущих решения. */
+  private async pendingRefunds(tx: Tx, clientId: string, exceptId?: string): Promise<number> {
+    const { rows } = await tx.execute<{ v: string }>(sql`
+      select coalesce(sum(amount), 0)::bigint as v from refunds
+       where client_id = ${clientId} and status = 'requested' ${exceptId ? sql`and id <> ${exceptId}` : sql``}`);
     return n(rows[0]!.v);
   }
 
@@ -460,43 +472,62 @@ export class FinanceService {
     return this.db.transaction((tx) => this.available(tx, clientId));
   }
 
-  // ---------- Возвраты (Р-08, таблица прав ТЗ) ----------
+  // ---------- Возвраты аванса (Р-08; замечание приёмки №1) ----------
 
-  /** Запрос возврата аванса: менеджер — на решение ГМ; владелец и ГМ — сразу одобрен. */
-  async requestRefund(ctx: AuthContext, input: { clientId: string; amount: number; reason: string; idempotencyKey: string }, ip: string | null): Promise<{ id: string }> {
+  private tooMuch(free: number, pending: number) {
+    const m =
+      pending > 0
+        ? `Вернуть можно не больше свободного аванса: ${free.toLocaleString('ru-RU')} сум, из них ${pending.toLocaleString('ru-RU')} сум уже в других запросах на возврат`
+        : `Вернуть можно не больше аванса клиента: ${free.toLocaleString('ru-RU')} сум`;
+    return new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', m, { fields: { amount: String(Math.max(0, free - pending)) } });
+  }
+
+  /**
+   * Запрос возврата аванса (замечание приёмки №1): менеджер или бухгалтер указывает сумму, способ и причину;
+   * решение — главный менеджер или владелец. До решения аванс не уменьшается, но сумма всех ждущих
+   * запросов не может быть больше аванса. Запрос владельца или ГМ одобряется сразу (как было с Шага 8).
+   */
+  async requestRefund(
+    ctx: AuthContext,
+    input: { clientId: string; amount: number; method: PaymentMethod; reason: string; idempotencyKey: string },
+    ip: string | null,
+  ): Promise<{ id: string; number: string }> {
     await this.requireClient(ctx, input.clientId);
-    const { rows: prev } = await this.pool.query(`select id from refunds where idempotency_key = $1`, [input.idempotencyKey]);
-    if (prev[0]) return { id: prev[0].id };
+    const again = async () => {
+      const { rows } = await this.pool.query(`select id, number from refunds where idempotency_key = $1`, [input.idempotencyKey]);
+      return rows[0] ? { id: rows[0].id as string, number: rows[0].number as string } : null;
+    };
+    const prev = await again();
+    if (prev) return prev;
     const approves = hasPermission(ctx.user, 'refunds.approve');
     try {
       return await this.db.transaction(async (tx) => {
         await this.lockClient(tx, input.clientId);
         await this.settle(tx, ctx.user.id, input.clientId, 'Сверка перед возвратом');
         const free = await this.available(tx, input.clientId);
-        if (input.amount > free) {
-          throw new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION', `Вернуть можно не больше аванса клиента: ${free.toLocaleString('ru-RU')} сум`, { fields: { amount: String(free) } });
-        }
+        const pending = await this.pendingRefunds(tx, input.clientId);
+        if (input.amount > free - pending) throw this.tooMuch(free, pending);
         const number = await this.nextNumber(tx, 'V');
         const { rows } = await tx.execute<{ id: string }>(sql`
-          insert into refunds (number, client_id, amount, reason, status, requested_by, decided_by, decided_at, idempotency_key)
-          values (${number}, ${input.clientId}, ${input.amount}, ${input.reason}, ${approves ? 'approved' : 'requested'}, ${ctx.user.id},
+          insert into refunds (number, client_id, amount, method, reason, status, requested_by, decided_by, decided_at, idempotency_key)
+          values (${number}, ${input.clientId}, ${input.amount}, ${input.method}, ${input.reason}, ${approves ? 'approved' : 'requested'}, ${ctx.user.id},
                   ${approves ? ctx.user.id : null}, ${approves ? new Date() : null}, ${input.idempotencyKey}) returning id`);
         await this.audit.write(tx, {
           actorId: ctx.user.id,
           action: 'finance.refund_requested',
           objectType: 'refund',
           objectId: rows[0]!.id,
-          newValues: { number, client: input.clientId, amount: input.amount, approved: approves },
+          newValues: { number, client: input.clientId, amount: input.amount, method: input.method, approved: approves, advanceBefore: free, advanceAfter: approves ? free - input.amount : free },
           reason: input.reason,
           ip,
         });
-        return { id: rows[0]!.id };
+        return { id: rows[0]!.id, number };
       });
     } catch (err) {
       const e = err as { code?: string; cause?: { code?: string } };
       if (e?.code === '23505' || e?.cause?.code === '23505') {
-        const { rows } = await this.pool.query(`select id from refunds where idempotency_key = $1`, [input.idempotencyKey]);
-        if (rows[0]) return { id: rows[0].id };
+        const r = await again();
+        if (r) return r;
       }
       throw err;
     }
@@ -507,31 +538,79 @@ export class FinanceService {
     const { rows: r0 } = await tx.execute<{ client_id: string }>(sql`select client_id from refunds where id = ${id}`);
     if (!r0[0]) throw Errors.notFound();
     await this.lockClient(tx, r0[0].client_id);
-    const { rows } = await tx.execute<{ id: string; number: string; client_id: string; amount: string; status: string }>(sql`
-      select id, number, client_id, amount, status from refunds where id = ${id} for update`);
+    const { rows } = await tx.execute<{ id: string; number: string; client_id: string; amount: string; status: string; method: PaymentMethod | null }>(sql`
+      select id, number, client_id, amount, status, method from refunds where id = ${id} for update`);
     return rows[0]!;
   }
 
+  /**
+   * Решение по запросу (главный менеджер или владелец). Под замком клиента и строки возврата:
+   * повторное или одновременное подтверждение получает «Запрос уже рассмотрен» — двойного списания нет.
+   * Подтверждение уменьшает аванс; если аванса уже не хватает (например, он ушёл в новый заказ), подтвердить нельзя.
+   */
   async decideRefund(ctx: AuthContext, id: string, approve: boolean, note: string | null, ip: string | null): Promise<void> {
     await this.db.transaction(async (tx) => {
       const r = await this.lockRefund(tx, id);
       if (r.status !== 'requested') throw conflict('Запрос уже рассмотрен');
+      let before: number | null = null;
+      if (approve) {
+        await this.settle(tx, ctx.user.id, r.client_id, 'Сверка перед возвратом');
+        before = await this.available(tx, r.client_id);
+        if (n(r.amount) > before) throw this.tooMuch(before, 0);
+      }
       await tx.execute(sql`
         update refunds set status = ${approve ? 'approved' : 'rejected'}, decided_by = ${ctx.user.id}, decided_at = now(), decision_note = ${note} where id = ${id}`);
-      // Отклонённый возврат возвращает деньги на счёт клиента — они идут в долги, если есть (Ф8-10).
-      if (!approve) await this.settle(tx, ctx.user.id, r.client_id, `Возврат ${r.number} отклонён`);
-      await this.audit.write(tx, { actorId: ctx.user.id, action: 'finance.refund_decided', objectType: 'refund', objectId: id, newValues: { number: r.number, approve }, reason: note ?? undefined, ip });
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'finance.refund_decided',
+        objectType: 'refund',
+        objectId: id,
+        newValues: { number: r.number, amount: n(r.amount), approve, ...(before === null ? {} : { advanceBefore: before, advanceAfter: before - n(r.amount) }) },
+        reason: note ?? undefined,
+        ip,
+      });
     });
   }
 
-  /** Выплата одобренного возврата: наличные — кассир, перечисление — бухгалтер, карта — оба. */
-  async payRefund(ctx: AuthContext, id: string, method: PaymentMethod, ip: string | null): Promise<void> {
-    if (!this.canReceive(ctx).includes(method)) throw Errors.forbidden();
+  /**
+   * Выплата подтверждённого возврата тем способом, что указан в запросе: наличные — кассир,
+   * перечисление — бухгалтер, карта — оба. У старых запросов без способа способ выбирается при выплате.
+   */
+  async payRefund(ctx: AuthContext, id: string, method: PaymentMethod | null, ip: string | null): Promise<void> {
     await this.db.transaction(async (tx) => {
       const r = await this.lockRefund(tx, id);
-      if (r.status !== 'approved') throw conflict(r.status === 'paid' ? 'Возврат уже выплачен' : 'Возврат не одобрен');
-      await tx.execute(sql`update refunds set status = 'paid', method = ${method}, paid_by = ${ctx.user.id}, paid_at = now() where id = ${id}`);
-      await this.audit.write(tx, { actorId: ctx.user.id, action: 'finance.refund_paid', objectType: 'refund', objectId: id, newValues: { number: r.number, amount: n(r.amount), method }, ip });
+      const m = r.method ?? method;
+      if (!m || !this.canReceive(ctx).includes(m)) throw Errors.forbidden();
+      if (r.status !== 'approved') throw conflict(r.status === 'paid' ? 'Возврат уже выплачен' : 'Возврат не подтверждён');
+      await tx.execute(sql`update refunds set status = 'paid', method = ${m}, paid_by = ${ctx.user.id}, paid_at = now() where id = ${id}`);
+      await this.audit.write(tx, { actorId: ctx.user.id, action: 'finance.refund_paid', objectType: 'refund', objectId: id, newValues: { number: r.number, amount: n(r.amount), method: m }, ip });
+    });
+  }
+
+  /**
+   * Исправление ошибочного возврата обратной операцией (замечание приёмки №1, п. 14): только подтверждённый
+   * или выплаченный возврат, с обязательной причиной. Запись возврата не удаляется и не переписывается —
+   * получает отметку «Исправлен» (кто, когда, почему); деньги снова на счёте клиента и по Ф8-10 сначала
+   * гасят долги, остаток — аванс. Делают те, кто подтверждает возвраты (ГМ и владелец).
+   */
+  async reverseRefund(ctx: AuthContext, id: string, reason: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const r = await this.lockRefund(tx, id);
+      if (r.status === 'reversed') throw conflict('Возврат уже исправлен');
+      if (r.status !== 'approved' && r.status !== 'paid') throw conflict('Исправить можно только подтверждённый или выплаченный возврат');
+      const before = await this.available(tx, r.client_id);
+      await tx.execute(sql`update refunds set status = 'reversed', reversed_by = ${ctx.user.id}, reversed_at = now(), reverse_reason = ${reason} where id = ${id}`);
+      const applied = await this.settle(tx, ctx.user.id, r.client_id, `Исправление возврата ${r.number}`);
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'finance.refund_reversed',
+        objectType: 'refund',
+        objectId: id,
+        oldValues: { number: r.number, amount: n(r.amount), status: r.status, advance: before },
+        newValues: { status: 'reversed', applied, advance: await this.available(tx, r.client_id) },
+        reason,
+        ip,
+      });
     });
   }
 
@@ -588,21 +667,33 @@ export class FinanceService {
     decisionNote: (r.decision_note as string) ?? null,
     paidBy: (r.paid_name as string) ?? null,
     paidAt: (r.paid_at as Date | null)?.toISOString() ?? null,
+    decidedAt: (r.decided_at as Date | null)?.toISOString() ?? null,
+    reversedAt: (r.reversed_at as Date | null)?.toISOString() ?? null,
+    reversedBy: (r.reversed_name as string) ?? null,
+    reverseReason: (r.reverse_reason as string) ?? null,
   });
 
   private PAY_SELECT = `select p.*, c.name as client, u.full_name as received_name, x.full_name as cancelled_name
       from payments p join clients c on c.id = p.client_id left join users u on u.id = p.received_by left join users x on x.id = p.cancelled_by`;
-  private REFUND_SELECT = `select r.*, c.name as client, q.full_name as requested_name, d.full_name as decided_name, y.full_name as paid_name
+  private REFUND_SELECT = `select r.*, c.name as client, q.full_name as requested_name, d.full_name as decided_name, y.full_name as paid_name, z.full_name as reversed_name
       from refunds r join clients c on c.id = r.client_id left join users q on q.id = r.requested_by
-      left join users d on d.id = r.decided_by left join users y on y.id = r.paid_by`;
+      left join users d on d.id = r.decided_by left join users y on y.id = r.paid_by left join users z on z.id = r.reversed_by`;
 
   async clientFinance(ctx: AuthContext, clientId: string): Promise<ClientFinance> {
     const c = await this.requireClient(ctx, clientId);
     const now = Date.now();
-    const { all, terms, advance } = await this.db.transaction(async (tx) => ({
+    const { all, terms, advance, totals } = await this.db.transaction(async (tx) => ({
       all: await this.clientRows(tx, clientId),
       terms: await this.creditTerms(tx, clientId),
       advance: await this.available(tx, clientId),
+      // Показатели замечания приёмки №5: получено − зачтено в заказы − возвращено = аванс.
+      totals: (
+        await tx.execute<{ received: string; applied: string; refunded: string; pending: string }>(sql`
+          select coalesce((select sum(amount) from payments where client_id = ${clientId} and status = 'posted'), 0)::bigint as received,
+                 coalesce((select sum(amount) from payment_allocations where client_id = ${clientId}), 0)::bigint as applied,
+                 coalesce((select sum(amount) from refunds where client_id = ${clientId} and status in ('approved', 'paid')), 0)::bigint as refunded,
+                 coalesce((select sum(amount) from refunds where client_id = ${clientId} and status = 'requested'), 0)::bigint as pending`)
+      ).rows[0]!,
     }));
     const { rows: pays } = await this.pool.query(`${this.PAY_SELECT} where p.client_id = $1 order by p.received_at desc limit 50`, [clientId]);
     const { rows: refs } = await this.pool.query(`${this.REFUND_SELECT} where r.client_id = $1 order by r.requested_at desc limit 50`, [clientId]);
@@ -621,7 +712,11 @@ export class FinanceService {
       overdueDebt: all.filter((o) => overdueOf(o, now)).reduce((s, o) => s + debtOf(o), 0),
       unpaid: all.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + Math.max(0, o.due - o.paid), 0),
       advance,
-      paidTotal: pays.filter((p) => p.status === 'posted').reduce((s, p) => s + n(p.amount), 0),
+      // Все проведённые оплаты клиента (раньше считалось по 50 последним в истории).
+      paidTotal: n(totals.received),
+      appliedTotal: n(totals.applied),
+      refundedTotal: n(totals.refunded),
+      refundsPending: n(totals.pending),
       orders,
       payments,
       refunds: refs.map(this.refundView),
@@ -629,6 +724,8 @@ export class FinanceService {
         receive: this.canReceive(ctx),
         setCredit: hasPermission(ctx.user, 'credit.manage'),
         requestRefund: hasPermission(ctx.user, 'refunds.request') || hasPermission(ctx.user, 'refunds.approve'),
+        decideRefund: hasPermission(ctx.user, 'refunds.approve'),
+        reverseRefund: hasPermission(ctx.user, 'refunds.approve'),
       },
     };
   }
@@ -679,7 +776,7 @@ export class FinanceService {
   async refunds(ctx: AuthContext, status: 'open' | 'done'): Promise<RefundView[]> {
     if (!this.seesAll(ctx) && !hasPermission(ctx.user, 'refunds.approve')) throw Errors.forbidden();
     const { rows } = await this.pool.query(
-      `${this.REFUND_SELECT} where ${status === 'open' ? `r.status in ('requested', 'approved')` : `r.status in ('rejected', 'paid')`} order by r.requested_at desc limit 200`,
+      `${this.REFUND_SELECT} where ${status === 'open' ? `r.status in ('requested', 'approved')` : `r.status in ('rejected', 'paid', 'reversed')`} order by r.requested_at desc limit 200`,
     );
     return rows.map(this.refundView);
   }
@@ -716,7 +813,10 @@ export class FinanceService {
       out.refundRequests = rows.map(this.refundView);
     }
     if (hasPermission(ctx.user, 'refunds.payout')) {
-      const { rows } = await this.pool.query(`${this.REFUND_SELECT} where r.status = 'approved' order by r.decided_at`);
+      // Каждому — возвраты тем способом, которым он выплачивает (наличные — кассир, перечисление — бухгалтер, карта — оба).
+      const { rows } = await this.pool.query(`${this.REFUND_SELECT} where r.status = 'approved' and (r.method is null or r.method = any($1::text[])) order by r.decided_at`, [
+        this.canReceive(ctx),
+      ]);
       out.refundsToPay = rows.map(this.refundView);
     }
     // Сроки долгов: главный менеджер — просроченные всех; менеджер — свои за N дней (настройка), за 1 день, в день срока и после (№54, R-151).

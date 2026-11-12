@@ -66,6 +66,12 @@ export function SettingsTab() {
         </div>
         <div className="pb form">
           <p className="hint">{t('mg.settings.companyLead')}</p>
+          {/* Замечание приёмки №6: понятно, чего не хватает; выдуманные реквизиты программа не подставляет. */}
+          {REQUISITE_FIELDS.every((f) => !d.company[f].trim()) ? (
+            <p className="note warn-box" role="status">{t('mg.settings.companyEmpty')}</p>
+          ) : REQUISITE_FIELDS.some((f) => !d.company[f].trim()) ? (
+            <p className="hint">{t('mg.settings.companyMissing', { fields: REQUISITE_FIELDS.filter((f) => !d.company[f].trim()).map((f) => t(`mg.settings.f.${f}`)).join(', ') })}</p>
+          ) : null}
           <div className="grid2">
             {REQUISITE_FIELDS.map((f) => (
               <Field key={f} label={t(`mg.settings.f.${f}`)}>

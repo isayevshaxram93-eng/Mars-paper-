@@ -129,6 +129,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'payments.card',
     'payments.control',
     'payments.cancel',
+    // Замечание приёмки №1 (12 ноября 2026, решение владельца): бухгалтер создаёт запрос на возврат аванса.
+    'refunds.request',
     'refunds.payout',
     'refunds.offset',
     'reports.finance',

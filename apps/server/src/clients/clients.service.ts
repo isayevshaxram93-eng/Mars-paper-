@@ -92,6 +92,13 @@ export function toManagerRef(row: { id: string | null; name: string | null; stat
  * Клиенты: реестр, карточка, заявки и подтверждение, дубли, передача (ТЗ 1.1, раздел 3.1).
  * Каждый запрос проверяет, виден ли клиент этому сотруднику (client-access.ts).
  */
+
+/**
+ * Последняя покупка (замечание приёмки №2): дата последней ФАКТИЧЕСКОЙ выдачи товара клиенту —
+ * по выданным позициям заказов; созданные, но не выданные и отменённые заказы покупкой не считаются.
+ * Считается из выдач при каждом чтении, поэтому после новой выдачи обновляется сама.
+ */
+const LAST_PURCHASE = `(select max(l.issued_at) from order_lines l join orders o on o.id = l.order_id where o.client_id = c.id and l.state = 'issued' and o.status <> 'cancelled')`;
 @Injectable()
 export class ClientsService {
   constructor(
@@ -134,7 +141,7 @@ export class ClientsService {
 
     const limit = Math.min(f.limit, LIST_LIMIT);
     const { rows } = await this.pool.query(
-      `select c.id, c.name, c.phone, c.status, c.last_purchase_at, c.created_at,
+      `select c.id, c.name, c.phone, c.status, ${LAST_PURCHASE} as last_purchase_at, c.created_at,
               m.id as manager_id, m.full_name as manager_name, m.status as manager_status,
               (select count(*)::int from client_branches b where b.client_id = c.id and b.archived_at is null) as branches,
               ${manage ? `'all'` : MANAGER_SOURCE} as access
@@ -227,7 +234,7 @@ export class ClientsService {
   async card(ctx: AuthContext, id: string): Promise<ClientCard> {
     const access = await requireAccess(this.pool, ctx, id, 'view');
     const { rows } = await this.pool.query(
-      `select c.*, m.full_name as manager_name, m.status as manager_status, rq.full_name as requested_name
+      `select c.*, ${LAST_PURCHASE} as last_purchase_at, m.full_name as manager_name, m.status as manager_status, rq.full_name as requested_name
          from clients c
          left join users m on m.id = c.responsible_manager_id
          left join users rq on rq.id = c.requested_by

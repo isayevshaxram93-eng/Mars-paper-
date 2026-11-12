@@ -85,6 +85,13 @@
       "when": 1794372284960,
       "tag": "0011_pricing_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1794462707265,
+      "tag": "0012_refunds_v2",
+      "breakpoints": true
     }
   ]
 }

@@ -71,7 +71,13 @@ export interface RefundView {
   clientName: string;
   amount: number;
   reason: string;
-  status: 'requested' | 'approved' | 'rejected' | 'paid';
+  /**
+   * Возврат аванса (замечание приёмки №1): requested — ждёт решения, аванс ещё не уменьшен;
+   * approved — подтверждён, аванс уменьшен, ждёт выплаты; paid — выплачен; rejected — отклонён;
+   * reversed — ошибочный возврат исправлен обратной операцией, деньги снова на счёте клиента.
+   */
+  status: 'requested' | 'approved' | 'rejected' | 'paid' | 'reversed';
+  /** Способ возврата указывается в запросе; у старых запросов может быть пустым до выплаты. */
   method: PaymentMethod | null;
   requestedAt: string;
   requestedBy: string | null;
@@ -79,6 +85,10 @@ export interface RefundView {
   decisionNote: string | null;
   paidBy: string | null;
   paidAt: string | null;
+  decidedAt: string | null;
+  reversedAt: string | null;
+  reversedBy: string | null;
+  reverseReason: string | null;
 }
 
 /** Финансовая карточка клиента: сколько должен, сколько оплатил, аванс, лимит. */
@@ -95,11 +105,18 @@ export interface ClientFinance {
   unpaid: number;
   /** Аванс: деньги клиента, не зачтённые в заказы и не ждущие возврата. */
   advance: number;
+  /** Получено денег всего: проведённые оплаты (отменённые не считаются). */
   paidTotal: number;
+  /** Зачтено в оплату заказов (использование аванса — не новое поступление). */
+  appliedTotal: number;
+  /** Возвращено клиенту: подтверждённые и выплаченные возвраты (исправленные обратной операцией не считаются). */
+  refundedTotal: number;
+  /** Ждут решения: запросы на возврат, аванс по ним ещё не уменьшен. */
+  refundsPending: number;
   orders: ClientFinanceOrder[];
   payments: PaymentView[];
   refunds: RefundView[];
-  can: { receive: PaymentMethod[]; setCredit: boolean; requestRefund: boolean };
+  can: { receive: PaymentMethod[]; setCredit: boolean; requestRefund: boolean; decideRefund: boolean; reverseRefund: boolean };
 }
 
 export interface ClientMoneyRow {

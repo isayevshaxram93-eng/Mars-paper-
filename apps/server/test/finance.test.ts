@@ -161,29 +161,32 @@ describe('финансы', () => {
     expect(await ledgerOk(clientId)).toBe(true);
   });
 
-  it('возврат аванса: запрос менеджера → решение ГМ → выплата кассира; больше аванса — нельзя (Р-08)', async () => {
+  it('возврат аванса: запрос менеджера → решение ГМ → выплата кассира; больше аванса — нельзя (Р-08, замечание приёмки №1)', async () => {
     const clientId = await newClient();
     await pay(cash(), clientId, 1_000_000).expect(201); // долгов нет — весь платёж аванс
-    const req = (k = randomUUID(), amount = 1_000_000) => mgr().post('/api/finance/refunds').send({ clientId, amount, reason: 'Клиент просит вернуть аванс', idempotencyKey: k });
+    const req = (k = randomUUID(), amount = 1_000_000, method = 'cash') =>
+      mgr().post('/api/finance/refunds').send({ clientId, amount, method, reason: 'Клиент просит вернуть аванс', idempotencyKey: k });
     await req(randomUUID(), 1_500_000).expect(400);
+    // Способ возврата обязателен
+    await mgr().post('/api/finance/refunds').send({ clientId, amount: 1_000, reason: 'Без способа', idempotencyKey: randomUUID() }).expect(400);
     const key = randomUUID();
     const r = (await req(key).expect(201)).body;
+    expect(r.number).toMatch(/^V-\d{6}$/);
     expect((await req(key).expect(201)).body.id).toBe(r.id); // повторное нажатие — тот же запрос
-    expect((await fin(clientId)).advance).toBe(0); // деньги держатся под возврат
-    await req().expect(400); // второй возврат тех же денег невозможен
-    await cash().post(`/api/finance/refunds/${r.id}/pay`).send({ method: 'cash' }).expect(409); // ещё не одобрен
+    expect((await fin(clientId)).advance).toBe(1_000_000); // до подтверждения аванс не уменьшается
+    expect((await fin(clientId)).refundsPending).toBe(1_000_000);
+    await req().expect(400); // второй запрос тех же денег невозможен
+    await cash().post(`/api/finance/refunds/${r.id}/pay`).send({}).expect(409); // ещё не подтверждён
     await mgr().post(`/api/finance/refunds/${r.id}/decide`).send({ approve: true }).expect(403);
     await gm().post(`/api/finance/refunds/${r.id}/decide`).send({ approve: true, note: 'Да' }).expect(204);
-    await cash().post(`/api/finance/refunds/${r.id}/pay`).send({ method: 'bank' }).expect(403); // перечисление — бухгалтер
-    const [x, y] = await Promise.all([
-      cash().post(`/api/finance/refunds/${r.id}/pay`).send({ method: 'cash' }),
-      acc().post(`/api/finance/refunds/${r.id}/pay`).send({ method: 'card' }),
-    ]);
+    expect((await fin(clientId)).advance).toBe(0); // после подтверждения аванс уменьшен
+    await acc().post(`/api/finance/refunds/${r.id}/pay`).send({}).expect(403); // наличные выплачивает кассир
+    const [x, y] = await Promise.all([cash().post(`/api/finance/refunds/${r.id}/pay`).send({}), cash().post(`/api/finance/refunds/${r.id}/pay`).send({})]);
     expect([x.status, y.status].sort()).toEqual([204, 409]);
     const f = await fin(clientId);
-    expect(f.refunds[0]).toMatchObject({ status: 'paid', amount: 1_000_000 });
+    expect(f.refunds[0]).toMatchObject({ status: 'paid', amount: 1_000_000, method: 'cash' });
     expect(f.advance).toBe(0);
-    // Отклонённый возврат возвращает деньги на счёт клиента
+    // Отклонённый возврат: аванс не менялся
     await pay(cash(), clientId, 500_000).expect(201);
     const r2 = (await req(randomUUID(), 500_000).expect(201)).body;
     await gm().post(`/api/finance/refunds/${r2.id}/decide`).send({ approve: false, note: 'Нет' }).expect(204);

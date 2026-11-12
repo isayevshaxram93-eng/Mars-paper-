@@ -17,9 +17,10 @@ const PaymentBody = z.object({
   note: z.string().trim().max(300).nullish().transform((v) => v || null),
   idempotencyKey: key,
 });
-const RefundBody = z.object({ clientId: uuid, amount, reason, idempotencyKey: key });
+const RefundBody = z.object({ clientId: uuid, amount, method: z.enum(PAYMENT_METHODS), reason, idempotencyKey: key });
 const DecideBody = z.object({ approve: z.boolean(), note: z.string().trim().max(300).nullish().transform((v) => v || null) });
-const PayBody = z.object({ method: z.enum(PAYMENT_METHODS) });
+/** Способ берётся из запроса на возврат; поле нужно только для старых запросов без способа. */
+const PayBody = z.object({ method: z.enum(PAYMENT_METHODS).nullish().transform((v) => v ?? null) });
 const CancelBody = z.object({ reason });
 const CreditBody = z.object({ limit: z.number().int().min(0).max(MAX_PAYMENT * 10), days: z.number().int().min(0).max(MAX_CREDIT_DAYS) });
 const DayQuery = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
@@ -29,6 +30,7 @@ const RefundQuery = z.object({ status: z.enum(['open', 'done']).default('open') 
 /**
  * Экран 6 «Оплаты» (ТЗ 1.1, разделы 3.5, 6, 8; решения Ф8-1…Ф8-10). Права проверяются здесь и
  * в сервисе: наличные — кассир, перечисление — бухгалтер, карта — оба, отмена — бухгалтер и владелец.
+ * Возврат аванса: запрос — менеджер или бухгалтер, решение и исправление — ГМ или владелец, выплата — касса.
  */
 @Controller('finance')
 export class FinanceController {
@@ -103,7 +105,15 @@ export class FinanceController {
   @RequirePermission('refunds.payout')
   @HttpCode(204)
   async payRefund(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
-    await this.finance.payRefund(ctx, id, parseBody(PayBody, body).method, ip);
+    await this.finance.payRefund(ctx, id, parseBody(PayBody, body ?? {}).method, ip);
+  }
+
+  /** Исправление ошибочного возврата обратной операцией (замечание приёмки №1, п. 14). */
+  @Post('refunds/:id/reverse')
+  @RequirePermission('refunds.approve')
+  @HttpCode(204)
+  async reverseRefund(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.finance.reverseRefund(ctx, id, parseBody(CancelBody, body).reason, ip);
   }
 
   @Get('attention')

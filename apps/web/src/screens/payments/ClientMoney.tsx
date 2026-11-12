@@ -177,23 +177,43 @@ function ReasonInline({ label, action, pending, onSubmit, onClose }: { label: st
   );
 }
 
-/** Возврат аванса (Р-08): запрос → решение ГМ → выплата кассира или бухгалтера. */
+const PAY_RIGHT = { cash: 'payments.cash', bank: 'payments.bank', card: 'payments.card' } as const;
+
+/**
+ * Возврат аванса (Р-08; замечание приёмки №1): запрос менеджера или бухгалтера → решение ГМ или владельца
+ * (только тогда аванс уменьшается) → выплата кассира или бухгалтера тем способом, что указан в запросе.
+ * Ошибочный возврат исправляется обратной операцией с причиной; запись и история остаются.
+ */
 export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId: string }) {
   const { t, i18n } = useTranslation();
+  const [reversing, setReversing] = useState(false);
   const decide = useMoneyAction(clientId, (approve: boolean) => api.decideRefund(r.id, approve, null));
-  const pay = useMoneyAction(clientId, (m: PaymentMethod) => api.payRefund(r.id, m));
-  const methods: PaymentMethod[] = (['cash', 'bank', 'card'] as const).filter((m) => hasPermission(me, m === 'cash' ? 'payments.cash' : m === 'bank' ? 'payments.bank' : 'payments.card'));
+  const pay = useMoneyAction(clientId, (m: PaymentMethod | null) => api.payRefund(r.id, m));
+  const reverse = useMoneyAction(clientId, (reason: string) => api.reverseRefund(r.id, reason), () => setReversing(false));
+  const at = (d: string | null) => (d ? formatDateTime(d, i18n.language) : '');
+  // Старый запрос без способа — выплачивающий выбирает из своих способов; новый — только указанный способ.
+  const methods: PaymentMethod[] = (r.method ? [r.method] : (['cash', 'bank', 'card'] as const)).filter((m) => hasPermission(me, PAY_RIGHT[m]));
+  const canReverse = hasPermission(me, 'refunds.approve') && (r.status === 'approved' || r.status === 'paid');
+  const trail = [
+    t('fin.trailRequested', { who: r.requestedBy ?? '—', at: at(r.requestedAt) }),
+    r.decidedAt && t('fin.trailDecided', { who: r.decidedBy ?? '—', at: at(r.decidedAt) }),
+    r.decisionNote && t('fin.trailNote', { note: r.decisionNote }),
+    r.paidAt && t('fin.trailPaid', { who: r.paidBy ?? '—', at: at(r.paidAt) }),
+  ].filter(Boolean);
   return (
     <li className="item wrap">
       <div className="item-main">
-        <b>
+        <b className={r.status === 'reversed' || r.status === 'rejected' ? 'struck' : undefined}>
           {r.number} · <Money value={r.amount} />
+          {r.method && ` · ${t(`fin.methods.${r.method}`)}`}
         </b>
         <span className="cl">
-          {r.clientName} · {r.reason} · {[formatDateTime(r.requestedAt, i18n.language), r.requestedBy].filter(Boolean).join(' · ')}
+          {r.clientName} · {t('fin.reason')}: {r.reason}
         </span>
+        <span className="cl">{trail.join(' · ')}</span>
+        {r.status === 'reversed' && <span className="cl err-text">{t('fin.trailReversed', { who: r.reversedBy ?? '—', at: at(r.reversedAt), reason: r.reverseReason ?? '' })}</span>}
       </div>
-      <span className={`badge ${r.status === 'paid' ? 'ok' : r.status === 'rejected' ? 'bad' : 'warn'}`}>
+      <span className={`badge ${r.status === 'paid' ? 'ok' : r.status === 'rejected' || r.status === 'reversed' ? 'bad' : 'warn'}`}>
         <i aria-hidden="true" />
         {t(`fin.refundStatus.${r.status}`)}
       </span>
@@ -211,48 +231,84 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
       {r.status === 'approved' && hasPermission(me, 'refunds.payout') && methods.length > 0 && (
         <div className="item-full row-btns">
           {methods.map((m) => (
-            <button key={m} type="button" className="btn sm" disabled={pay.isPending} onClick={() => pay.mutate(m)}>
-              {t('fin.payOut', { method: t(`fin.methods.${m}`).toLowerCase() })}
+            <button key={m} type="button" className="btn sm" disabled={pay.isPending} onClick={() => pay.mutate(r.method ? null : m)}>
+              {t('fin.payMark', { method: t(`fin.methods.${m}`).toLowerCase() })}
             </button>
           ))}
         </div>
       )}
+      {canReverse && !reversing && (
+        <div className="item-full row-btns">
+          <button type="button" className="btn quiet sm" onClick={() => setReversing(true)}>
+            {t('fin.reverse')}
+          </button>
+        </div>
+      )}
+      {reversing && (
+        <div className="item-full">
+          <p className="note">{t('fin.reverseHint')}</p>
+          <ReasonInline label={t('fin.reverseReason')} action={t('fin.reverseBtn')} pending={reverse.isPending} onSubmit={(reason) => reverse.mutate(reason)} onClose={() => setReversing(false)} />
+        </div>
+      )}
       <div className="item-full">
-        <ErrorNote error={decide.error ?? pay.error} />
+        <ErrorNote error={decide.error ?? pay.error ?? reverse.error} />
       </div>
     </li>
   );
 }
 
-function RefundForm({ f, onDone }: { f: ClientFinance; onDone: () => void }) {
+function RefundForm({ f, onDone }: { f: ClientFinance; onDone: (number: string) => void }) {
   const { t } = useTranslation();
-  const [amount, setAmount] = useState(String(f.advance));
+  // Свободно для нового запроса: аванс минус уже ждущие решения запросы.
+  const max = Math.max(0, f.advance - f.refundsPending);
+  const [amount, setAmount] = useState(String(max));
+  const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [reason, setReason] = useState('');
   const [key] = useState(newKey);
   const sum = parseSum(amount);
-  const save = useMoneyAction(f.clientId, () => api.requestRefund({ clientId: f.clientId, amount: sum!, reason: reason.trim(), idempotencyKey: key }), onDone);
+  const tooMuch = sum !== null && sum > max;
+  const ok = sum !== null && !tooMuch && method !== null && reason.trim().length >= 3;
+  const save = useMoneyAction(
+    f.clientId,
+    () => api.requestRefund({ clientId: f.clientId, amount: sum!, method: method!, reason: reason.trim(), idempotencyKey: key }),
+    (r) => onDone((r as { number: string }).number),
+  );
   return (
     <form
-      className="grid2"
+      className="pay-form refund-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (sum && reason.trim().length >= 3) save.mutate(undefined);
+        if (ok) save.mutate(undefined);
       }}
       noValidate
     >
-      <SumInput id="rf-sum" label={t('fin.refundAmount')} value={amount} onChange={setAmount} />
-      <div className="fld">
-        <label htmlFor="rf-reason">{t('fin.reason')}</label>
-        <div className="inp">
-          <input id="rf-reason" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <h3 className="list-h">{t('fin.refundRequest')}</h3>
+      <div className="filters" role="radiogroup" aria-label={t('fin.refundMethod')}>
+        <span className="muted small">{t('fin.refundMethod')}:</span>
+        {(['cash', 'bank', 'card'] as const).map((m) => (
+          <button key={m} type="button" role="radio" className="chip" aria-checked={method === m} aria-pressed={method === m} onClick={() => setMethod(m)}>
+            {t(`fin.methods.${m}`)}
+          </button>
+        ))}
+      </div>
+      <div className="grid2">
+        <SumInput id="rf-sum" label={t('fin.refundAmount')} value={amount} onChange={setAmount} />
+        <div className="fld">
+          <label htmlFor="rf-reason">{t('fin.reason')}</label>
+          <div className="inp">
+            <input id="rf-reason" maxLength={300} autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
         </div>
       </div>
+      <p className={tooMuch ? 'err-text small' : 'muted small'} role={tooMuch ? 'alert' : undefined}>
+        {tooMuch ? t('fin.refundTooMuch', { sum: fmtSum(max) }) : t('fin.refundMax', { sum: fmtSum(max) })}
+      </p>
       <ErrorNote error={save.error} />
       <div className="row-btns">
-        <button type="submit" className="btn sm" disabled={!sum || reason.trim().length < 3 || save.isPending}>
+        <button type="submit" className="btn primary sm" disabled={!ok || save.isPending}>
           {t('fin.refundSend')}
         </button>
-        <button type="button" className="btn quiet sm" onClick={onDone}>
+        <button type="button" className="btn quiet sm" onClick={() => onDone('')}>
           {t('common.cancel')}
         </button>
       </div>
@@ -296,6 +352,7 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
   const q = useQuery({ queryKey: ['finance', 'client', clientId], queryFn: ({ signal }) => api.financeClient(clientId, signal), refetchInterval: 30_000 });
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [refund, setRefund] = useState(false);
+  const [refundDone, setRefundDone] = useState<string | null>(null);
   const cancel = useMoneyAction(clientId, (v: { id: string; reason: string }) => api.cancelPayment(v.id, v.reason), () => setCancelId(null));
   if (q.isPending) return <p className="pb muted">{t('common.loading')}</p>;
   if (q.isError) return <div className="pb"><ErrorNote error={q.error} /></div>;
@@ -303,7 +360,8 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
   const canCancel = hasPermission(me, 'payments.cancel');
   return (
     <div className="client-money">
-      <div className="money-tiles">
+      {/* Замечание приёмки №5: сверху — состояние клиента, ниже — движение денег (получено − зачтено − возвращено = аванс). */}
+      <div className="money-tiles six">
         <div className={f.debt > 0 ? 'tile bad' : 'tile'}>
           <span className="lbl">{t('fin.debt')}</span>
           <Money value={f.debt} />
@@ -313,15 +371,26 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
           <span className="lbl">{t('fin.unpaid')}</span>
           <Money value={f.unpaid} />
         </div>
-        <div className="tile">
-          <span className="lbl">{t('fin.paidTotal')}</span>
-          <Money value={f.paidTotal} />
-        </div>
         <div className={f.advance > 0 ? 'tile good' : 'tile'}>
           <span className="lbl">{t('fin.advance')}</span>
           <Money value={f.advance} />
         </div>
+        <div className="tile">
+          <span className="lbl">{t('fin.paidTotal')}</span>
+          <Money value={f.paidTotal} />
+        </div>
+        <div className="tile">
+          <span className="lbl">{t('fin.appliedTotal')}</span>
+          <Money value={f.appliedTotal} />
+        </div>
+        <div className="tile">
+          <span className="lbl">{t('fin.refundedTotal')}</span>
+          <Money value={f.refundedTotal} />
+        </div>
       </div>
+      <p className="muted small">
+        {t('fin.moneyHint', { received: fmtSum(f.paidTotal), applied: fmtSum(f.appliedTotal), refunded: fmtSum(f.refundedTotal), advance: fmtSum(f.advance) })}
+      </p>
       <CreditLine f={f} />
       {f.can.receive.length > 0 && <ReceiveForm key={clientId} f={f} />}
 
@@ -400,12 +469,29 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
       <InvoiceList clientId={clientId} />
 
       <h3 className="list-h">{t('fin.refunds')}</h3>
-      {f.can.requestRefund && f.advance > 0 && !refund && (
-        <button type="button" className="btn sm" onClick={() => setRefund(true)}>
-          {t('fin.refundRequest')}
-        </button>
+      {f.refundsPending > 0 && <p className="muted small">{t('fin.refundsPendingNote', { sum: fmtSum(f.refundsPending) })}</p>}
+      {refundDone && (
+        <p className="ok-note" role="status">
+          <Icon name="check" />
+          {t(f.can.decideRefund ? 'fin.refundDoneApproved' : 'fin.refundDone', { number: refundDone })}
+        </p>
       )}
-      {refund && <RefundForm f={f} onDone={() => setRefund(false)} />}
+      {f.can.requestRefund && f.advance - f.refundsPending > 0 && !refund && (
+        <div className="row-btns">
+          <button type="button" className="btn sm" onClick={() => { setRefund(true); setRefundDone(null); }}>
+            {t('fin.refundRequest')}
+          </button>
+        </div>
+      )}
+      {refund && (
+        <RefundForm
+          f={f}
+          onDone={(number) => {
+            setRefund(false);
+            setRefundDone(number || null);
+          }}
+        />
+      )}
       {f.refunds.length === 0 && !refund && <p className="muted small">{t('fin.noRefunds')}</p>}
       <ul className="items">
         {f.refunds.map((r) => (

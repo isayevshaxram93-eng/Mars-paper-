@@ -28,7 +28,8 @@ const L = {
     byBucket: 'По срокам просрочки',
     operations: 'Операции',
     cancelled: 'Отменённые оплаты',
-    refunds: 'Выплаченные возвраты',
+    refunds: 'Возвраты аванса клиентам (выплачено)',
+    reversals: 'Исправленные возвраты (обратная операция)',
     corrections: 'Корректировки накладных',
     units: 'Рулоны и пачки',
     groups: 'Остатки по видам',
@@ -46,7 +47,7 @@ const L = {
     states: { free: 'Свободен', reserved: 'В резерве', cutting: 'В резке' } as Record<string, string>,
     yes: 'да',
     total: 'Итого',
-    s: { sum: 'Продано, сум', kg: 'Вес, кг', orders: 'Заказов', received: 'Получено, сум', cancelledSum: 'Отменено, сум', refunds: 'Возвращено, сум', debt: 'Долг всего, сум', overdue: 'Просрочено, сум', clients: 'Должников', discount: 'Скидки, сум', below: 'Ниже порога', waybills: 'Накладных', rolls: 'Рулонов на складе', batches: 'Готовых партий листов' },
+    s: { sum: 'Продано, сум', kg: 'Вес, кг', orders: 'Заказов', received: 'Получено, сум', cancelledSum: 'Отменено, сум', refunds: 'Возвращено клиентам, сум', reversed: 'Исправлено возвратов, сум', debt: 'Долг всего, сум', overdue: 'Просрочено, сум', clients: 'Должников', discount: 'Скидки, сум', below: 'Ниже порога', waybills: 'Накладных', rolls: 'Рулонов на складе', batches: 'Готовых партий листов' },
   },
   'uz-Latn': {
     title: { sales: 'Sotuvlar', payments: 'Toʻlovlar', debts: 'Qarzlar', discounts: 'Chegirmalar', shipments: 'Joʻnatmalar', stock: 'Ombor', overdue: 'Muddati oʻtgan qarzlar tahlili' },
@@ -61,7 +62,8 @@ const L = {
     byBucket: 'Kechikish muddatlari boʻyicha',
     operations: 'Amallar',
     cancelled: 'Bekor qilingan toʻlovlar',
-    refunds: 'Qaytarilgan pullar',
+    refunds: 'Mijozlarga avans qaytarildi (toʻlangan)',
+    reversals: 'Tuzatilgan qaytarishlar (teskari amal)',
     corrections: 'Yuk xatlariga tuzatishlar',
     units: 'Rulonlar va pachkalar',
     groups: 'Turlar boʻyicha qoldiqlar',
@@ -79,7 +81,7 @@ const L = {
     states: { free: 'Boʻsh', reserved: 'Zaxirada', cutting: 'Kesishda' } as Record<string, string>,
     yes: 'ha',
     total: 'Jami',
-    s: { sum: 'Sotildi, soʻm', kg: 'Ogʻirlik, kg', orders: 'Buyurtmalar', received: 'Olindi, soʻm', cancelledSum: 'Bekor qilindi, soʻm', refunds: 'Qaytarildi, soʻm', debt: 'Jami qarz, soʻm', overdue: 'Muddati oʻtgan, soʻm', clients: 'Qarzdorlar', discount: 'Chegirmalar, soʻm', below: 'Chegaradan past', waybills: 'Yuk xatlari', rolls: 'Ombordagi rulonlar', batches: 'Tayyor varaq partiyalari' },
+    s: { sum: 'Sotildi, soʻm', kg: 'Ogʻirlik, kg', orders: 'Buyurtmalar', received: 'Olindi, soʻm', cancelledSum: 'Bekor qilindi, soʻm', refunds: 'Mijozlarga qaytarildi, soʻm', reversed: 'Tuzatilgan qaytarishlar, soʻm', debt: 'Jami qarz, soʻm', overdue: 'Muddati oʻtgan, soʻm', clients: 'Qarzdorlar', discount: 'Chegirmalar, soʻm', below: 'Chegaradan past', waybills: 'Yuk xatlari', rolls: 'Ombordagi rulonlar', batches: 'Tayyor varaq partiyalari' },
   },
 } as const;
 type Lx = (typeof L)[DocLang];
@@ -333,10 +335,18 @@ export class ReportsService {
     );
     const a3: unknown[] = [];
     const { rows: refunds } = await this.pool.query(
-      `select r.number, r.paid_at, r.amount, r.method, c.name as client, u.full_name as who
+      `select r.number, r.paid_at, r.amount, r.method, r.reason, c.name as client, u.full_name as who
          from refunds r join clients c on c.id = r.client_id left join users u on u.id = r.paid_by
         where r.status = 'paid' ${this.period(f, a3, 'r.paid_at')} ${this.client(f, a3, 'r.client_id')} order by r.paid_at`,
       a3,
+    );
+    // Возвраты, исправленные обратной операцией (замечание приёмки №1, п. 14) — отдельно, по дате исправления.
+    const a4: unknown[] = [];
+    const { rows: reversals } = await this.pool.query(
+      `select r.number, r.reversed_at, r.amount, r.method, r.reverse_reason, c.name as client, u.full_name as who
+         from refunds r join clients c on c.id = r.client_id left join users u on u.id = r.reversed_by
+        where r.status = 'reversed' ${this.period(f, a4, 'r.reversed_at')} ${this.client(f, a4, 'r.client_id')} order by r.reversed_at`,
+      a4,
     );
     const posted = rows.filter((r) => r.status === 'posted');
     const sumOf = (rs: Array<Record<string, unknown>>) => rs.reduce((s, r) => s + n(r.amount), 0);
@@ -348,6 +358,7 @@ export class ReportsService {
         { label: x.s.received, value: sumOf(posted), type: 'sum' as const },
         { label: x.s.cancelledSum, value: sumOf(cancelled), type: 'sum' as const },
         { label: x.s.refunds, value: sumOf(refunds), type: 'sum' as const },
+        { label: x.s.reversed, value: sumOf(reversals), type: 'sum' as const },
       ],
       sections: [
         {
@@ -382,9 +393,16 @@ export class ReportsService {
         {
           key: 'refunds',
           title: x.refunds,
-          columns: [col('date', c.date, 'datetime'), col('number', c.number, 'text'), col('client', c.client, 'text'), col('method', c.method, 'text'), col('who', c.who, 'text'), col('amount', c.amount, 'sum')],
-          rows: refunds.map((r) => ({ date: r.paid_at.toISOString(), number: r.number, client: r.client, method: x.methods[r.method] ?? '', who: r.who, amount: n(r.amount) })),
+          columns: [col('date', c.date, 'datetime'), col('number', c.number, 'text'), col('client', c.client, 'text'), col('method', c.method, 'text'), col('who', c.who, 'text'), col('reason', c.reason, 'text'), col('amount', c.amount, 'sum')],
+          rows: refunds.map((r) => ({ date: r.paid_at.toISOString(), number: r.number, client: r.client, method: x.methods[r.method] ?? '', who: r.who, reason: r.reason, amount: n(r.amount) })),
           total: { date: x.total, amount: sumOf(refunds) },
+        },
+        {
+          key: 'reversals',
+          title: x.reversals,
+          columns: [col('date', c.date, 'datetime'), col('number', c.number, 'text'), col('client', c.client, 'text'), col('method', c.method, 'text'), col('who', c.who, 'text'), col('reason', c.reason, 'text'), col('amount', c.amount, 'sum')],
+          rows: reversals.map((r) => ({ date: r.reversed_at.toISOString(), number: r.number, client: r.client, method: x.methods[r.method] ?? '', who: r.who, reason: r.reverse_reason, amount: n(r.amount) })),
+          total: { date: x.total, amount: sumOf(reversals) },
         },
       ] satisfies ReportSection[],
     };
