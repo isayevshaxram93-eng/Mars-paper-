@@ -104,6 +104,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'approvals.decide',
     'sheets_weight.all',
     'refunds.approve',
+    // Финальные доработки Этапа 1 (docs/22): ГМ создаёт запрос на возврат; свой запрос он не подтверждает.
+    'refunds.request',
     'credit.manage',
     'receiving.enter',
     'stock_adjust.confirm',

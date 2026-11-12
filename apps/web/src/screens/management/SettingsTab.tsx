@@ -1,4 +1,4 @@
-import { REQUISITE_FIELDS, type AppSettingsView, type Requisites } from '@mars/shared';
+import { REQUIRED_REQUISITES, REQUISITE_FIELDS, missingRequisites, type AppSettingsView, type Requisites } from '@mars/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -67,14 +67,19 @@ export function SettingsTab() {
         <div className="pb form">
           <p className="hint">{t('mg.settings.companyLead')}</p>
           {/* Замечание приёмки №6: понятно, чего не хватает; выдуманные реквизиты программа не подставляет. */}
-          {REQUISITE_FIELDS.every((f) => !d.company[f].trim()) ? (
+          {missingRequisites(d.company).length === REQUIRED_REQUISITES.length ? (
             <p className="note warn-box" role="status">{t('mg.settings.companyEmpty')}</p>
-          ) : REQUISITE_FIELDS.some((f) => !d.company[f].trim()) ? (
-            <p className="hint">{t('mg.settings.companyMissing', { fields: REQUISITE_FIELDS.filter((f) => !d.company[f].trim()).map((f) => t(`mg.settings.f.${f}`)).join(', ') })}</p>
-          ) : null}
+          ) : missingRequisites(d.company).length > 0 ? (
+            <p className="note warn-box" role="status">{t('mg.settings.companyMissing', { fields: missingRequisites(d.company).map((f) => t(`mg.settings.f.${f}`)).join(', ') })}</p>
+          ) : (
+            <p className="hint">{t('mg.settings.companyReady')}</p>
+          )}
+          {missingRequisites(d.company).length === 0 && REQUISITE_FIELDS.some((f) => !d.company[f].trim()) && (
+            <p className="hint">{t('mg.settings.companyOptional', { fields: REQUISITE_FIELDS.filter((f) => !d.company[f].trim()).map((f) => t(`mg.settings.f.${f}`)).join(', ') })}</p>
+          )}
           <div className="grid2">
             {REQUISITE_FIELDS.map((f) => (
-              <Field key={f} label={t(`mg.settings.f.${f}`)}>
+              <Field key={f} label={REQUIRED_REQUISITES.includes(f) ? `${t(`mg.settings.f.${f}`)} · ${t('mg.settings.required')}` : t(`mg.settings.f.${f}`)}>
                 {(id) => (
                   <div className="inp">
                     <input

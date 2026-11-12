@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addClient } from './clients-helpers';
 import { PASSWORD, clearAttempts, createTestApp, createUser, ensureOwner, loginAs, type Agent, type CreatedUser, type TestApp } from './helpers';
-import { issueByWaybill, pricedProduct } from './orders-helpers';
+import { issueByWaybill, pricedProduct, setRequisites } from './orders-helpers';
 
 type G = { productId: string; formatId: string };
 
@@ -144,6 +144,7 @@ describe('счета на оплату и отмена оплаты', () => {
   });
 
   it('печать счёта: PDF на двух языках, версия по выбору', async () => {
+    await setRequisites(gm());
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 10_000 });
     const [a] = await inStock(g, ['60.0']);
     const clientId = await addClient(gm(), users.manager.id);

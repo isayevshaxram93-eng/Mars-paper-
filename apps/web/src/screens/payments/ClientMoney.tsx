@@ -187,7 +187,11 @@ const PAY_RIGHT = { cash: 'payments.cash', bank: 'payments.bank', card: 'payment
 export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId: string }) {
   const { t, i18n } = useTranslation();
   const [reversing, setReversing] = useState(false);
-  const decide = useMoneyAction(clientId, (approve: boolean) => api.decideRefund(r.id, approve, null));
+  const [rejecting, setRejecting] = useState(false);
+  // Причина отказа обязательна (docs/22, п. 6); одобрение — без комментария.
+  const decide = useMoneyAction(clientId, (v: { approve: boolean; note: string | null }) => api.decideRefund(r.id, v.approve, v.note), () => setRejecting(false));
+  // Запрет самоподтверждения (docs/22, п. 4): автор запроса (ГМ) его не одобряет — это делает владелец.
+  const own = r.requestedById === me.id;
   const pay = useMoneyAction(clientId, (m: PaymentMethod | null) => api.payRefund(r.id, m));
   const reverse = useMoneyAction(clientId, (reason: string) => api.reverseRefund(r.id, reason), () => setReversing(false));
   const at = (d: string | null) => (d ? formatDateTime(d, i18n.language) : '');
@@ -211,21 +215,34 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
           {r.clientName} · {t('fin.reason')}: {r.reason}
         </span>
         <span className="cl">{trail.join(' · ')}</span>
-        {r.status === 'reversed' && <span className="cl err-text">{t('fin.trailReversed', { who: r.reversedBy ?? '—', at: at(r.reversedAt), reason: r.reverseReason ?? '' })}</span>}
+        {r.status === 'reversed' && (
+          <span className="cl err-text">
+            {t(r.paidAt ? 'fin.trailReversed' : 'fin.trailUnapproved', { who: r.reversedBy ?? '—', at: at(r.reversedAt), reason: r.reverseReason ?? '' })}
+          </span>
+        )}
       </div>
       <span className={`badge ${r.status === 'paid' ? 'ok' : r.status === 'rejected' || r.status === 'reversed' ? 'bad' : 'warn'}`}>
         <i aria-hidden="true" />
-        {t(`fin.refundStatus.${r.status}`)}
+        {r.status === 'reversed' && !r.paidAt ? t('fin.refundStatus.unapproved') : t(`fin.refundStatus.${r.status}`)}
       </span>
-      {r.status === 'requested' && hasPermission(me, 'refunds.approve') && (
+      {r.status === 'requested' && hasPermission(me, 'refunds.approve') && !rejecting && (
         <div className="item-full row-btns">
-          <button type="button" className="btn sm" disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-            <Icon name="check" />
-            {t('fin.approve')}
-          </button>
-          <button type="button" className="btn sm danger" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
+          {own ? (
+            <span className="muted small">{t('fin.ownRequest')}</span>
+          ) : (
+            <button type="button" className="btn sm" disabled={decide.isPending} onClick={() => decide.mutate({ approve: true, note: null })}>
+              <Icon name="check" />
+              {t('fin.approve')}
+            </button>
+          )}
+          <button type="button" className="btn sm danger" disabled={decide.isPending} onClick={() => setRejecting(true)}>
             {t('fin.reject')}
           </button>
+        </div>
+      )}
+      {rejecting && (
+        <div className="item-full">
+          <ReasonInline label={t('fin.rejectReason')} action={t('fin.reject')} pending={decide.isPending} onSubmit={(note) => decide.mutate({ approve: false, note })} onClose={() => setRejecting(false)} />
         </div>
       )}
       {r.status === 'approved' && hasPermission(me, 'refunds.payout') && methods.length > 0 && (
@@ -240,13 +257,13 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
       {canReverse && !reversing && (
         <div className="item-full row-btns">
           <button type="button" className="btn quiet sm" onClick={() => setReversing(true)}>
-            {t('fin.reverse')}
+            {t(r.status === 'approved' ? 'fin.unapprove' : 'fin.reverse')}
           </button>
         </div>
       )}
       {reversing && (
         <div className="item-full">
-          <p className="note">{t('fin.reverseHint')}</p>
+          <p className="note">{t(r.status === 'approved' ? 'fin.unapproveHint' : 'fin.reverseHint')}</p>
           <ReasonInline label={t('fin.reverseReason')} action={t('fin.reverseBtn')} pending={reverse.isPending} onSubmit={(reason) => reverse.mutate(reason)} onClose={() => setReversing(false)} />
         </div>
       )}
@@ -360,8 +377,11 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
   const canCancel = hasPermission(me, 'payments.cancel');
   return (
     <div className="client-money">
-      {/* Замечание приёмки №5: сверху — состояние клиента, ниже — движение денег (получено − зачтено − возвращено = аванс). */}
-      <div className="money-tiles six">
+      {/*
+        Замечания №5 и №8: сверху — состояние клиента (свободный аванс и подтверждённое к выплате — раздельно),
+        ниже — движение денег. Получено − зачтено − ожидает выплаты − выплачено = свободный аванс.
+      */}
+      <div className="money-tiles">
         <div className={f.debt > 0 ? 'tile bad' : 'tile'}>
           <span className="lbl">{t('fin.debt')}</span>
           <Money value={f.debt} />
@@ -375,6 +395,12 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
           <span className="lbl">{t('fin.advance')}</span>
           <Money value={f.advance} />
         </div>
+        <div className={f.refundsToPayTotal > 0 ? 'tile warn' : 'tile'}>
+          <span className="lbl">{t('fin.toPayTotal')}</span>
+          <Money value={f.refundsToPayTotal} />
+        </div>
+      </div>
+      <div className="money-tiles six">
         <div className="tile">
           <span className="lbl">{t('fin.paidTotal')}</span>
           <Money value={f.paidTotal} />
@@ -389,7 +415,7 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
         </div>
       </div>
       <p className="muted small">
-        {t('fin.moneyHint', { received: fmtSum(f.paidTotal), applied: fmtSum(f.appliedTotal), refunded: fmtSum(f.refundedTotal), advance: fmtSum(f.advance) })}
+        {t('fin.moneyHint', { received: fmtSum(f.paidTotal), applied: fmtSum(f.appliedTotal), toPay: fmtSum(f.refundsToPayTotal), refunded: fmtSum(f.refundedTotal), advance: fmtSum(f.advance) })}
       </p>
       <CreditLine f={f} />
       {f.can.receive.length > 0 && <ReceiveForm key={clientId} f={f} />}

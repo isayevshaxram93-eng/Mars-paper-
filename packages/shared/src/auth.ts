@@ -73,6 +73,7 @@ export const ERROR_CODES = [
   'BACKUP_FAILED',
   // Новый расчёт (docs/20)
   'NO_CUT_PRICE',
+  'REQUISITES_MISSING',
   'DUPLICATE_LINE',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

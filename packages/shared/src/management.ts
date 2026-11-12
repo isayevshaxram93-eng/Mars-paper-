@@ -14,6 +14,19 @@ export interface Requisites {
 
 export const EMPTY_REQUISITES: Requisites = { name: '', address: '', inn: '', bank: '', mfo: '', account: '', phone: '', email: '' };
 export const REQUISITE_FIELDS = ['name', 'address', 'inn', 'bank', 'mfo', 'account', 'phone', 'email'] as const;
+export type RequisiteField = (typeof REQUISITE_FIELDS)[number];
+
+/**
+ * Обязательные реквизиты поставщика для счёта и накладной (финальные доработки Этапа 1, п. 5; docs/22):
+ * название, адрес, ИНН, банк, МФО банка и расчётный счёт. Телефон и эл. почта — по желанию.
+ * Без обязательных реквизитов документ не печатается (проверяет сервер).
+ */
+export const REQUIRED_REQUISITES: readonly RequisiteField[] = ['name', 'address', 'inn', 'bank', 'mfo', 'account'];
+
+/** Какие обязательные реквизиты не заполнены (пустой список — можно печатать). */
+export function missingRequisites(r: Partial<Requisites> | null | undefined): RequisiteField[] {
+  return REQUIRED_REQUISITES.filter((f) => !(r?.[f] ?? '').trim());
+}
 
 /** Шаблоны напоминаний WhatsApp (У9-16): подстановки в фигурных скобках. */
 export interface ReminderTemplates {
@@ -105,6 +118,8 @@ export interface WaybillCorrectionView {
 
 export interface WaybillView {
   id: string;
+  /** Не заполненные обязательные реквизиты в снимке документа: пока список не пуст, печать запрещена. */
+  missingRequisites: RequisiteField[];
   number: string;
   status: WaybillStatus;
   clientId: string;
@@ -199,6 +214,8 @@ export interface InvoiceContent {
 
 export interface InvoiceView {
   id: string;
+  /** Не заполненные обязательные реквизиты в снимке документа: пока список не пуст, печать запрещена. */
+  missingRequisites: RequisiteField[];
   number: string;
   status: 'active' | 'cancelled';
   clientId: string;

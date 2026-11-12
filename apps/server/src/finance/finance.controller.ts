@@ -18,7 +18,10 @@ const PaymentBody = z.object({
   idempotencyKey: key,
 });
 const RefundBody = z.object({ clientId: uuid, amount, method: z.enum(PAYMENT_METHODS), reason, idempotencyKey: key });
-const DecideBody = z.object({ approve: z.boolean(), note: z.string().trim().max(300).nullish().transform((v) => v || null) });
+/** Причина отказа обязательна (docs/22, п. 6); при одобрении комментарий по желанию. */
+const DecideBody = z
+  .object({ approve: z.boolean(), note: z.string().trim().max(300).nullish().transform((v) => v || null) })
+  .refine((b) => b.approve || (b.note ?? '').length >= 3, { path: ['note'], message: 'Укажите причину отказа' });
 /** Способ берётся из запроса на возврат; поле нужно только для старых запросов без способа. */
 const PayBody = z.object({ method: z.enum(PAYMENT_METHODS).nullish().transform((v) => v ?? null) });
 const CancelBody = z.object({ reason });
@@ -87,7 +90,7 @@ export class FinanceController {
   }
 
   @Post('refunds')
-  @RequirePermission('refunds.request', 'refunds.approve')
+  @RequirePermission('refunds.request')
   @HttpCode(201)
   requestRefund(@CurrentAuth() ctx: AuthContext, @Body() body: unknown, @ClientIp() ip: string | null) {
     return this.finance.requestRefund(ctx, parseBody(RefundBody, body), ip);

@@ -340,12 +340,13 @@ export class ReportsService {
         where r.status = 'paid' ${this.period(f, a3, 'r.paid_at')} ${this.client(f, a3, 'r.client_id')} order by r.paid_at`,
       a3,
     );
-    // Возвраты, исправленные обратной операцией (замечание приёмки №1, п. 14) — отдельно, по дате исправления.
+    // Выплаченные возвраты, исправленные обратной операцией (замечание №1, п. 14) — отдельно, по дате исправления.
+    // Отмена подтверждения до выплаты деньги не двигала и в отчёт об оплатах не попадает (замечание №8).
     const a4: unknown[] = [];
     const { rows: reversals } = await this.pool.query(
       `select r.number, r.reversed_at, r.amount, r.method, r.reverse_reason, c.name as client, u.full_name as who
          from refunds r join clients c on c.id = r.client_id left join users u on u.id = r.reversed_by
-        where r.status = 'reversed' ${this.period(f, a4, 'r.reversed_at')} ${this.client(f, a4, 'r.client_id')} order by r.reversed_at`,
+        where r.status = 'reversed' and r.paid_at is not null ${this.period(f, a4, 'r.reversed_at')} ${this.client(f, a4, 'r.client_id')} order by r.reversed_at`,
       a4,
     );
     const posted = rows.filter((r) => r.status === 'posted');

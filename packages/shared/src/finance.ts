@@ -81,6 +81,8 @@ export interface RefundView {
   method: PaymentMethod | null;
   requestedAt: string;
   requestedBy: string | null;
+  /** Кто создал запрос — автору не показывается «Одобрить» (запрет самоподтверждения). */
+  requestedById: string | null;
   decidedBy: string | null;
   decisionNote: string | null;
   paidBy: string | null;
@@ -109,7 +111,9 @@ export interface ClientFinance {
   paidTotal: number;
   /** Зачтено в оплату заказов (использование аванса — не новое поступление). */
   appliedTotal: number;
-  /** Возвращено клиенту: подтверждённые и выплаченные возвраты (исправленные обратной операцией не считаются). */
+  /** Подтверждено к возврату, но ещё не выплачено (замечание №8): уже вычтено из свободного аванса. */
+  refundsToPayTotal: number;
+  /** Фактически возвращено клиенту: только выплаченные возвраты. */
   refundedTotal: number;
   /** Ждут решения: запросы на возврат, аванс по ним ещё не уменьшен. */
   refundsPending: number;

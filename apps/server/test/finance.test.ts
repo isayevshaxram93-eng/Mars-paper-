@@ -189,7 +189,7 @@ describe('финансы', () => {
     // Отклонённый возврат: аванс не менялся
     await pay(cash(), clientId, 500_000).expect(201);
     const r2 = (await req(randomUUID(), 500_000).expect(201)).body;
-    await gm().post(`/api/finance/refunds/${r2.id}/decide`).send({ approve: false, note: 'Нет' }).expect(204);
+    await gm().post(`/api/finance/refunds/${r2.id}/decide`).send({ approve: false, note: 'Нет оснований для возврата' }).expect(204);
     expect((await fin(clientId)).advance).toBe(500_000);
     expect(await ledgerOk(clientId)).toBe(true);
   });

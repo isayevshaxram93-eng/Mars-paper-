@@ -57,12 +57,14 @@ describe('замечания приёмки', () => {
     who.post('/api/finance/payments').send({ clientId, amount, method, idempotencyKey: randomUUID() });
   const refund = (who: Agent, clientId: string, amount: number, method = 'cash', key = randomUUID()) =>
     who.post('/api/finance/refunds').send({ clientId, amount, method, reason: 'Клиент просит вернуть остаток аванса', idempotencyKey: key });
-  const decide = (who: Agent, id: string, approve: boolean) => who.post(`/api/finance/refunds/${id}/decide`).send({ approve, note: null });
+  // Причина отказа обязательна (docs/22): при отказе передаём причину.
+  const decide = (who: Agent, id: string, approve: boolean, note: string | null = approve ? null : 'Клиент отказался от возврата') =>
+    who.post(`/api/finance/refunds/${id}/decide`).send({ approve, note });
   async function issue(id: string) {
     const r = await issueByWaybill(gm(), wh(), id);
     expect(r.status, JSON.stringify(r.body)).toBe(204);
   }
-  /** Получено − зачтено − возвращено = аванс; ни один заказ не оплачен больше суммы. */
+  /** Получено − зачтено − ожидает выплаты − выплачено = свободный аванс; ни один заказ не оплачен больше суммы. */
   async function ledgerOk(clientId: string) {
     const f = await fin(clientId);
     const { rows } = await t.pool.query(
@@ -70,7 +72,7 @@ describe('замечания приёмки', () => {
          coalesce((select sum(amount) from payment_allocations a where a.order_id = o.id), 0) > case when o.status = 'cancelled' then 0 else o.total end`,
       [clientId],
     );
-    return rows[0].over === 0 && f.advance >= 0 && f.paidTotal - f.appliedTotal - f.refundedTotal === f.advance;
+    return rows[0].over === 0 && f.advance >= 0 && f.paidTotal - f.appliedTotal - f.refundsToPayTotal - f.refundedTotal === f.advance;
   }
   const audit = async (action: string, objectId: string) =>
     (await t.pool.query(`select count(*)::int as n from audit_log where action = $1 and object_id = $2`, [action, objectId])).rows[0].n as number;
@@ -114,7 +116,8 @@ describe('замечания приёмки', () => {
     await decide(mgr(), r.id, true).expect(403);
     await decide(owner(), r.id, true).expect(204);
     f = await fin(clientId);
-    expect(f).toMatchObject({ advance: advance - 1_000_000, debt: 0, refundedTotal: 1_000_000, refundsPending: 0, paidTotal: 15_355_000 });
+    // Замечание №8: подтверждено — свободный аванс уменьшен, сумма ждёт выплаты, «возвращено» ещё 0
+    expect(f).toMatchObject({ advance: advance - 1_000_000, debt: 0, refundsToPayTotal: 1_000_000, refundedTotal: 0, refundsPending: 0, paidTotal: 15_355_000 });
     // Оплаченные заказы и прежние платежи не изменились (п. 15)
     expect((await order(z1)).money).toMatchObject({ paid: 5_355_000, debt: 0 });
     expect((await order(z3)).money).toMatchObject({ paid: z3total, debt: 0 });
@@ -126,6 +129,7 @@ describe('замечания приёмки', () => {
     await cash().post(`/api/finance/refunds/${r.id}/pay`).send({}).expect(403);
     await acc().post(`/api/finance/refunds/${r.id}/pay`).send({}).expect(204);
     await acc().post(`/api/finance/refunds/${r.id}/pay`).send({}).expect(409);
+    expect(await fin(clientId)).toMatchObject({ advance: advance - 1_000_000, refundsToPayTotal: 0, refundedTotal: 1_000_000 });
     // Журнал (п. 10)
     expect(await audit('finance.refund_requested', r.id)).toBe(1);
     expect(await audit('finance.refund_decided', r.id)).toBe(1);
@@ -160,13 +164,13 @@ describe('замечания приёмки', () => {
     const dd = await Promise.all([decide(gm(), full.id, true), decide(owner(), full.id, true)]);
     expect(dd.map((x) => x.status).sort()).toEqual([204, 409]);
     const f = await fin(clientId);
-    expect(f).toMatchObject({ advance: 0, refundedTotal: 3_000_000, debt: 0 });
+    expect(f).toMatchObject({ advance: 0, refundsToPayTotal: 3_000_000, refundedTotal: 0, debt: 0 });
     // Аванса больше нет — новый запрос невозможен
     await refund(mgr(), clientId, 1).expect(400);
     expect(await ledgerOk(clientId)).toBe(true);
   });
 
-  it('№1: аванс ушёл в новый заказ до подтверждения — подтвердить нельзя; ГМ подтверждает свой запрос сразу', async () => {
+  it('№1: аванс ушёл в новый заказ до подтверждения — подтвердить нельзя; свой запрос ГМ подтверждает только владелец', async () => {
     const clientId = await newClient();
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 10_000 });
     const [u] = await inStock(g, ['150']);
@@ -180,9 +184,12 @@ describe('замечания приёмки', () => {
     expect(no.body.code).toBe('VALIDATION');
     expect((await fin(clientId)).refunds[0]).toMatchObject({ status: 'requested' });
     await decide(gm(), r.id, false).expect(204);
-    // Запрос ГМ подтверждается сразу (как с Шага 8)
+    // Запрос ГМ ждёт решения; сам ГМ его не подтверждает (docs/22, п. 4)
     const own = (await refund(gm(), clientId, 500_000, 'card').expect(201)).body;
-    expect((await fin(clientId)).refunds.find((x: { id: string }) => x.id === own.id)).toMatchObject({ status: 'approved' });
+    expect((await fin(clientId)).refunds.find((x: { id: string }) => x.id === own.id)).toMatchObject({ status: 'requested' });
+    expect((await fin(clientId)).advance).toBe(500_000);
+    await decide(gm(), own.id, true).expect(403);
+    await decide(owner(), own.id, true).expect(204);
     expect((await fin(clientId)).advance).toBe(0);
     // Карту выплачивает кассир или бухгалтер
     await cash().post(`/api/finance/refunds/${own.id}/pay`).send({}).expect(204);

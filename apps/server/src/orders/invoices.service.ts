@@ -1,5 +1,5 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { hasPermission, type InvoiceContent, type InvoiceCreated, type InvoiceRow, type InvoiceView, type Requisites } from '@mars/shared';
+import { hasPermission, missingRequisites, type InvoiceContent, type InvoiceCreated, type InvoiceRow, type InvoiceView, type Requisites } from '@mars/shared';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
@@ -9,7 +9,7 @@ import type { Database } from '../db/client';
 import { DB, PG_POOL } from '../db/db.tokens';
 import { invoiceContent } from '../documents/invoice-content';
 import { PdfService } from '../documents/pdf.service';
-import { invoiceHtml, type DocLang } from '../documents/templates';
+import { assertRequisites, invoiceHtml, type DocLang } from '../documents/templates';
 import { FinanceService } from '../finance/finance.service';
 import { SettingsService } from '../settings/settings.service';
 import { OrdersService } from './orders.service';
@@ -154,6 +154,7 @@ export class InvoicesService {
       versions: vers.map((v) => ({ version: v.version, createdAt: v.created_at.toISOString(), reason: v.reason, total: Number(v.total) })),
       can: { cancel: i.status === 'active' && (await this.ownsOrders(ctx, orderIds)) },
       requisites: i.requisites as Requisites,
+      missingRequisites: missingRequisites(i.requisites as Requisites),
     };
   }
 
@@ -187,6 +188,7 @@ export class InvoicesService {
 
   async pdf(ctx: AuthContext, id: string, lang: DocLang, version?: number): Promise<{ file: Buffer; name: string }> {
     const v = await this.get(ctx, id, version);
+    assertRequisites(v.requisites);
     const html = invoiceHtml(v, { logo: this.printer.logo(), fontCss: this.printer.fontCss(), lang, requisites: v.requisites });
     return { file: await this.printer.render(html), name: `${v.number}${v.version > 1 ? `-v${v.version}` : ''}.pdf` };
   }

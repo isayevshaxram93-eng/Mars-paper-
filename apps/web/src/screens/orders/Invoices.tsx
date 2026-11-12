@@ -7,9 +7,15 @@ import { formatDateTime } from '../../i18n';
 import { Icon } from '../../icons';
 import { ErrorNote } from '../../ui';
 import { Money, fmtSum, newKey } from './parts';
+import { RequisitesMissing } from './WaybillCard';
 
-function PrintInvoice({ id, version }: { id: string; version: number }) {
+function PrintInvoice({ id, version, missing }: { id: string; version: number; missing?: readonly string[] }) {
   const { t } = useTranslation();
+  // Только что оформленный счёт: список незаполненных реквизитов берётся из самого счёта.
+  const q = useQuery({ queryKey: ['invoice', id, version], queryFn: ({ signal }) => api.invoice(id, version, signal), enabled: missing === undefined });
+  const miss = missing ?? q.data?.missingRequisites;
+  if (!miss) return null;
+  if (miss.length) return <RequisitesMissing missing={miss} />;
   return (
     <div className="row-btns">
       {(['ru', 'uz-Latn'] as const).map((lang) => (
@@ -71,7 +77,7 @@ export function InvoiceCard({ id }: { id: string }) {
         {t('mg.inv.left')}: <b><Money value={v.left} /></b>
       </p>
       {v.status === 'cancelled' && v.cancelReason && <p className="cl">{t('mg.inv.cancelledWhy', { reason: v.cancelReason })}</p>}
-      <PrintInvoice id={v.id} version={v.version} />
+      <PrintInvoice id={v.id} version={v.version} missing={v.missingRequisites} />
       {v.versions.length > 1 && (
         <div className="fld">
           <span className="lbl">{t('mg.inv.versions')}</span>

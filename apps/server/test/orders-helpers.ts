@@ -78,3 +78,18 @@ export async function issueByWaybill(creator: Agent, warehouse: Agent, orderId: 
   }
   return warehouse.post(`/api/waybills/${id}/issue`).send({ signedCopy: true });
 }
+
+/** Вымышленные реквизиты ТОЛЬКО для тестовой базы: без обязательных реквизитов документы не печатаются (docs/22). */
+export const TEST_REQUISITES = {
+  name: 'ТЕСТ — ООО «Пример бумаги»',
+  address: 'г. Ташкент, вымышленная ул., 1',
+  inn: '000000000',
+  bank: 'Тестовый банк',
+  mfo: '00000',
+  account: '20208000000000000000',
+  phone: '',
+  email: '',
+};
+export async function setRequisites(gm: Agent, company: Record<string, string> = TEST_REQUISITES): Promise<void> {
+  await gm.put('/api/settings').send({ company }).expect(200);
+}

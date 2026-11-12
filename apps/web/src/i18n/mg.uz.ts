@@ -4,6 +4,9 @@ type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> };
 
 // 9-qadam «Boshqaruv» — oʻzbekcha matnlar (qoralama, atamalarni tekshiruvchi tasdiqlaydi).
 export const mgUz: Widen<typeof mgRu> = {
+  req: {
+    blocked: 'Chop etish taqiqlangan: hujjatda kompaniyaning majburiy rekvizitlari toʻldirilmagan — {{fields}}. Ularni egasi yoki bosh menejer «Boshqaruv» → «Sozlamalar» boʻlimida kiritadi. Avval rasmiylashtirilgan hujjat oʻz sanasidagi rekvizitlarni saqlaydi.',
+  },
   tabs: {
     reports: 'Hisobotlar',
     debts: 'Qarzlar',
@@ -18,8 +21,11 @@ export const mgUz: Widen<typeof mgRu> = {
     lead: 'Oʻzgarishlar faqat yangi amallarga taʼsir qiladi: rasmiylashtirilgan buyurtmalar, hujjatlar va toʻlovlar oʻzgarmaydi. Har bir oʻzgarish jurnalga yoziladi.',
     company: 'Kompaniya rekvizitlari',
     companyLead: 'Hisob va yuk xatlarida chop etiladi. Hujjat rasmiylashtirilgan paytdagi rekvizitlarni saqlaydi.',
-    companyEmpty: 'Rekvizitlar toʻldirilmagan: hisob va yuk xatlarida «Kompaniya rekvizitlari toʻldirilmagan» ogohlantirishi chop etiladi. Kompaniyaning haqiqiy rekvizitlarini kiriting va saqlang.',
-    companyMissing: 'Toʻldirilmagan: {{fields}}. Bu qatorlar yangi hujjatlarda chop etilmaydi.',
+    companyEmpty: 'Rekvizitlar toʻldirilmagan — yangi hisob va yuk xatlarini chop etish taqiqlangan. Kompaniyaning haqiqiy rekvizitlarini kiriting va saqlang.',
+    companyMissing: 'Majburiy rekvizitlar toʻldirilmagan: {{fields}}. Ular kiritilmaguncha yangi hisob va yuk xatlari chop etilmaydi.',
+    companyOptional: 'Toʻldirilmagan (ixtiyoriy): {{fields}}.',
+    companyReady: 'Majburiy rekvizitlar toʻldirilgan. Ular Mars Paper logotipi bilan barcha yangi hisob va yuk xatlariga avtomatik tushadi.',
+    required: 'majburiy',
     f: {
       name: 'Kompaniya nomi',
       address: 'Manzil',

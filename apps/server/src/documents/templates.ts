@@ -1,3 +1,6 @@
+import { HttpStatus } from '@nestjs/common';
+import { missingRequisites } from '@mars/shared';
+import { AppError } from '../common/errors';
 import type { Requisites, WaybillView } from '@mars/shared';
 
 export type DocLang = 'ru' | 'uz-Latn';
@@ -157,6 +160,25 @@ export function shell(fontCss: string, title: string, pages: string[]): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>${fontCss}<style>${CSS}</style></head><body>${pages
     .map((p) => `<section class="page">${p}</section>`)
     .join('')}</body></html>`;
+}
+
+/** Названия реквизитов для сообщения о запрете печати. */
+const REQ_NAMES: Record<string, string> = { name: 'название компании', address: 'адрес', inn: 'ИНН', bank: 'банк', mfo: 'МФО банка', account: 'расчётный счёт' };
+
+/**
+ * Запрет печати без обязательных реквизитов (docs/22, п. 5): проверяется снимок реквизитов самого документа —
+ * ранее оформленный документ печатается с реквизитами на дату оформления и не берёт новые.
+ */
+export function assertRequisites(r: Requisites | null | undefined): void {
+  const miss = missingRequisites(r);
+  if (miss.length) {
+    throw new AppError(
+      HttpStatus.CONFLICT,
+      'REQUISITES_MISSING',
+      `Печать запрещена: в документе не заполнены обязательные реквизиты компании — ${miss.map((f) => REQ_NAMES[f]).join(', ')}. Их вводят владелец или главный менеджер: «Управление» → «Настройки».`,
+      { fields: { missing: miss.join(',') } },
+    );
+  }
 }
 
 /** Шапка: логотип и реквизиты компании (снимок на момент оформления, У9-17). */

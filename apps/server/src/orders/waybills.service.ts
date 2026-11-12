@@ -1,5 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
+  missingRequisites,
   hasPermission,
   kgToTenths,
   normalizePhone,
@@ -21,7 +22,7 @@ import type { Database } from '../db/client';
 import { DB, PG_POOL } from '../db/db.tokens';
 import type { Tx } from '../db/db.types';
 import { PdfService } from '../documents/pdf.service';
-import { correctionHtml, waybillHtml, type DocLang } from '../documents/templates';
+import { correctionHtml, assertRequisites, waybillHtml, type DocLang } from '../documents/templates';
 import { FinanceService } from '../finance/finance.service';
 import { SettingsService } from '../settings/settings.service';
 import { OrdersService } from './orders.service';
@@ -378,6 +379,7 @@ export class WaybillsService {
     const status = w.status as WaybillView['status'];
     return {
       id: w.id,
+      missingRequisites: missingRequisites(w.requisites as Requisites),
       number: w.number,
       status,
       clientId: w.client_id,
@@ -534,6 +536,7 @@ export class WaybillsService {
   async pdf(ctx: AuthContext, id: string, lang: DocLang, htmlOnly = false): Promise<{ file: Buffer; name: string; html?: string }> {
     const w = await this.get(ctx, id);
     const { rows } = await this.pool.query(`select requisites from waybills where id = $1`, [id]);
+    assertRequisites(rows[0].requisites as Requisites);
     const html = waybillHtml(w, { logo: this.printer.logo(), fontCss: this.printer.fontCss(), lang, requisites: rows[0].requisites as Requisites, issuedBy: w.issuedBy });
     if (htmlOnly) return { file: Buffer.alloc(0), name: '', html };
     return { file: await this.printer.render(html), name: `${w.number}.pdf` };
@@ -544,6 +547,7 @@ export class WaybillsService {
     const c = w.corrections.find((k) => k.id === corrId);
     if (!c) throw Errors.notFound();
     const { rows } = await this.pool.query(`select requisites from waybills where id = $1`, [id]);
+    assertRequisites(rows[0].requisites as Requisites);
     const html = correctionHtml(w, c, { logo: this.printer.logo(), fontCss: this.printer.fontCss(), lang, requisites: rows[0].requisites as Requisites });
     return { file: await this.printer.render(html), name: `${c.number}.pdf` };
   }

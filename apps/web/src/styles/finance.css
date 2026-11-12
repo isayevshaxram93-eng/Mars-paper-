@@ -11,7 +11,10 @@
 .money-tiles.small {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-/* Деньги клиента (замечание приёмки №5): состояние и движение денег — две строки по три. */
+/* Деньги клиента (замечания №5 и №8): состояние (4) и движение денег (3) — две строки. */
+.money-tiles + .money-tiles {
+  margin-top: 8px;
+}
 .money-tiles.six {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -130,6 +133,10 @@
   .money-tiles.small,
   .money-tiles.six {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Нечётная последняя плитка на телефоне — на всю ширину. */
+  .money-tiles.six .tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .money-t th:nth-child(2),
   .money-t td:nth-child(2) {

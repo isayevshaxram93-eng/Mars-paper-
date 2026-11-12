@@ -20,9 +20,24 @@ export function WaybillBadge({ status }: { status: WaybillView['status'] }) {
   );
 }
 
-/** Ссылки на печать: 2 экземпляра в одном PDF, язык документа — по выбору (У9-1). */
-export function PrintLinks({ path }: { path: string }) {
+/**
+ * Печать запрещена, пока в документе не заполнены обязательные реквизиты компании (docs/22, п. 5):
+ * показываем, каких именно не хватает. Сервер проверяет то же самое.
+ */
+export function RequisitesMissing({ missing }: { missing: readonly string[] }) {
   const { t } = useTranslation();
+  return (
+    <p className="err" role="alert">
+      <Icon name="alert" />
+      {t('mg.req.blocked', { fields: missing.map((f) => t(`mg.settings.f.${f}`)).join(', ') })}
+    </p>
+  );
+}
+
+/** Ссылки на печать: 2 экземпляра в одном PDF, язык документа — по выбору (У9-1). */
+export function PrintLinks({ path, missing = [] }: { path: string; missing?: readonly string[] }) {
+  const { t } = useTranslation();
+  if (missing.length) return <RequisitesMissing missing={missing} />;
   return (
     <div className="row-btns">
       <a className="btn sm" href={pdfUrl(path, 'ru')} target="_blank" rel="noopener">
@@ -117,7 +132,7 @@ export function WaybillCard({ id, compact }: { id: string; compact?: boolean }) 
         </p>
       )}
       {w.status === 'cancelled' && w.cancelReason && <p className="cl">{t('mg.wb.cancelledWhy', { reason: w.cancelReason })}</p>}
-      <PrintLinks path={`/waybills/${w.id}/pdf`} />
+      <PrintLinks path={`/waybills/${w.id}/pdf`} missing={w.missingRequisites} />
 
       {w.can.issue && <IssueBox pending={issue.isPending} onIssue={() => issue.mutate()} />}
       <ErrorNote error={issue.error} />
@@ -299,7 +314,7 @@ function Corrections({ w, onDone }: { w: WaybillView; onDone: () => void }) {
                   </button>
                 </>
               )}
-              {c.status === 'approved' && <PrintLinks path={`/waybills/${w.id}/corrections/${c.id}/pdf`} />}
+              {c.status === 'approved' && <PrintLinks path={`/waybills/${w.id}/corrections/${c.id}/pdf`} missing={w.missingRequisites} />}
             </div>
           </li>
         ))}
