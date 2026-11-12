@@ -188,10 +188,17 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
   const { t, i18n } = useTranslation();
   const [reversing, setReversing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   // Причина отказа обязательна (docs/22, п. 6); одобрение — без комментария.
   const decide = useMoneyAction(clientId, (v: { approve: boolean; note: string | null }) => api.decideRefund(r.id, v.approve, v.note), () => setRejecting(false));
-  // Запрет самоподтверждения (docs/22, п. 4): автор запроса (ГМ) его не одобряет — это делает владелец.
+  // Запрет самоподтверждения (docs/22, п. 4): автор запроса (ГМ) его не решает — это делает владелец;
+  // свой запрос ГМ может только отменить с причиной (docs/23, п. 4). Владелец свой запрос одобряет сам (docs/23, п. 5).
   const own = r.requestedById === me.id;
+  const decidesOwn = !own || me.role === 'owner';
+  const canCancel = own && me.role === 'chief_manager' && r.status === 'requested';
+  const cancel = useMoneyAction(clientId, (reason: string) => api.cancelRefund(r.id, reason), () => setCancelling(false));
+  // Выплату по запросу, который сотрудник сам создал и сам одобрил, отмечает другой сотрудник.
+  const selfApproved = own && r.decidedById === me.id;
   const pay = useMoneyAction(clientId, (m: PaymentMethod | null) => api.payRefund(r.id, m));
   const reverse = useMoneyAction(clientId, (reason: string) => api.reverseRefund(r.id, reason), () => setReversing(false));
   const at = (d: string | null) => (d ? formatDateTime(d, i18n.language) : '');
@@ -200,14 +207,14 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
   const canReverse = hasPermission(me, 'refunds.approve') && (r.status === 'approved' || r.status === 'paid');
   const trail = [
     t('fin.trailRequested', { who: r.requestedBy ?? '—', at: at(r.requestedAt) }),
-    r.decidedAt && t('fin.trailDecided', { who: r.decidedBy ?? '—', at: at(r.decidedAt) }),
-    r.decisionNote && t('fin.trailNote', { note: r.decisionNote }),
+    r.status !== 'cancelled' && r.decidedAt && t('fin.trailDecided', { who: r.decidedBy ?? '—', at: at(r.decidedAt) }),
+    r.status !== 'cancelled' && r.decisionNote && t('fin.trailNote', { note: r.decisionNote }),
     r.paidAt && t('fin.trailPaid', { who: r.paidBy ?? '—', at: at(r.paidAt) }),
   ].filter(Boolean);
   return (
     <li className="item wrap">
       <div className="item-main">
-        <b className={r.status === 'reversed' || r.status === 'rejected' ? 'struck' : undefined}>
+        <b className={r.status === 'reversed' || r.status === 'rejected' || r.status === 'cancelled' ? 'struck' : undefined}>
           {r.number} · <Money value={r.amount} />
           {r.method && ` · ${t(`fin.methods.${r.method}`)}`}
         </b>
@@ -220,24 +227,40 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
             {t(r.paidAt ? 'fin.trailReversed' : 'fin.trailUnapproved', { who: r.reversedBy ?? '—', at: at(r.reversedAt), reason: r.reverseReason ?? '' })}
           </span>
         )}
+        {r.status === 'cancelled' && (
+          <span className="cl err-text">{t('fin.trailCancelled', { who: r.decidedBy ?? '—', at: at(r.decidedAt), reason: r.decisionNote ?? '' })}</span>
+        )}
       </div>
-      <span className={`badge ${r.status === 'paid' ? 'ok' : r.status === 'rejected' || r.status === 'reversed' ? 'bad' : 'warn'}`}>
+      <span className={`badge ${r.status === 'paid' ? 'ok' : r.status === 'rejected' || r.status === 'reversed' || r.status === 'cancelled' ? 'bad' : 'warn'}`}>
         <i aria-hidden="true" />
         {r.status === 'reversed' && !r.paidAt ? t('fin.refundStatus.unapproved') : t(`fin.refundStatus.${r.status}`)}
       </span>
-      {r.status === 'requested' && hasPermission(me, 'refunds.approve') && !rejecting && (
+      {r.status === 'requested' && hasPermission(me, 'refunds.approve') && !rejecting && !cancelling && (
         <div className="item-full row-btns">
-          {own ? (
-            <span className="muted small">{t('fin.ownRequest')}</span>
+          {decidesOwn ? (
+            <>
+              <button type="button" className="btn sm" disabled={decide.isPending} onClick={() => decide.mutate({ approve: true, note: null })}>
+                <Icon name="check" />
+                {t('fin.approve')}
+              </button>
+              <button type="button" className="btn sm danger" disabled={decide.isPending} onClick={() => setRejecting(true)}>
+                {t('fin.reject')}
+              </button>
+            </>
           ) : (
-            <button type="button" className="btn sm" disabled={decide.isPending} onClick={() => decide.mutate({ approve: true, note: null })}>
-              <Icon name="check" />
-              {t('fin.approve')}
+            <span className="muted small">{t('fin.ownRequest')}</span>
+          )}
+          {canCancel && (
+            <button type="button" className="btn sm quiet" disabled={cancel.isPending} onClick={() => setCancelling(true)}>
+              {t('fin.cancelRequest')}
             </button>
           )}
-          <button type="button" className="btn sm danger" disabled={decide.isPending} onClick={() => setRejecting(true)}>
-            {t('fin.reject')}
-          </button>
+        </div>
+      )}
+      {cancelling && (
+        <div className="item-full">
+          <p className="note">{t('fin.cancelHint')}</p>
+          <ReasonInline label={t('fin.refundCancelReason')} action={t('fin.cancelRequest')} pending={cancel.isPending} onSubmit={(reason) => cancel.mutate(reason)} onClose={() => setCancelling(false)} />
         </div>
       )}
       {rejecting && (
@@ -245,7 +268,7 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
           <ReasonInline label={t('fin.rejectReason')} action={t('fin.reject')} pending={decide.isPending} onSubmit={(note) => decide.mutate({ approve: false, note })} onClose={() => setRejecting(false)} />
         </div>
       )}
-      {r.status === 'approved' && hasPermission(me, 'refunds.payout') && methods.length > 0 && (
+      {r.status === 'approved' && hasPermission(me, 'refunds.payout') && methods.length > 0 && !selfApproved && (
         <div className="item-full row-btns">
           {methods.map((m) => (
             <button key={m} type="button" className="btn sm" disabled={pay.isPending} onClick={() => pay.mutate(r.method ? null : m)}>
@@ -268,7 +291,7 @@ export function RefundRow({ r, me, clientId }: { r: RefundView; me: Me; clientId
         </div>
       )}
       <div className="item-full">
-        <ErrorNote error={decide.error ?? pay.error ?? reverse.error} />
+        <ErrorNote error={decide.error ?? pay.error ?? reverse.error ?? cancel.error} />
       </div>
     </li>
   );

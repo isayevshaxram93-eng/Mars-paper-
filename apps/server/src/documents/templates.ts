@@ -44,6 +44,10 @@ export const T = {
     bank: 'Банк',
     mfo: 'МФО',
     account: 'Р/с',
+    vat: 'Код НДС',
+    oked: 'ОКЭД',
+    director: 'Руководитель',
+    chiefAccountant: 'Бухгалтер',
     note: 'Примечание',
     draft: 'Черновик — товар ещё не выдан',
     cancelled: 'Отменена',
@@ -93,6 +97,10 @@ export const T = {
     bank: 'Bank',
     mfo: 'MFO',
     account: 'H/r',
+    vat: 'QQS kodi',
+    oked: 'IFUT',
+    director: 'Rahbar',
+    chiefAccountant: 'Buxgalter',
     note: 'Izoh',
     draft: 'Qoralama — tovar hali berilmagan',
     cancelled: 'Bekor qilingan',
@@ -183,13 +191,14 @@ export function assertRequisites(r: Requisites | null | undefined): void {
 
 /** Шапка: логотип и реквизиты компании (снимок на момент оформления, У9-17). */
 export function header(logo: string, r: Requisites, t: Texts): string {
-  const filled = Object.values(r).some((v) => v.trim());
+  const filled = Object.values(r).some((v) => typeof v === 'string' && v.trim());
   const lines = filled
     ? [
         `<b>${esc(r.name)}</b>`,
         esc(r.address),
         [r.inn && `${t.inn} ${esc(r.inn)}`, r.phone && esc(r.phone), r.email && esc(r.email)].filter(Boolean).join(' · '),
         [r.bank && `${t.bank}: ${esc(r.bank)}`, r.mfo && `${t.mfo} ${esc(r.mfo)}`, r.account && `${t.account} ${esc(r.account)}`].filter(Boolean).join(' · '),
+        [r.vatCode && `${t.vat} ${esc(r.vatCode)}`, r.oked && `${t.oked} ${esc(r.oked)}`].filter(Boolean).join(' · '),
       ].filter(Boolean)
     : [`<span class="missing">${esc(t.noRequisites)}</span>`];
   return `<div class="head">${logo ? `<img src="${logo}" alt="Mars Paper">` : '<b>MARS PAPER</b>'}<div class="req">${lines.join('<br>')}</div></div>`;
@@ -349,11 +358,11 @@ export function invoiceHtml(
       <span class="lbl">${x.payNote}</span>
     </div>
     <div class="signs">
+      <div class="sign"><b>${esc(opts.requisites.director ?? '')}</b>${t.director}, ${t.sign}</div>
+      <div class="sign"><b>${esc(opts.requisites.accountant ?? '')}</b>${t.chiefAccountant}, ${t.sign}</div>
       <div class="sign"><b>${esc(v.createdBy ?? '')}</b>${t.manager}, ${t.sign}</div>
-      <div class="sign"></div>
-      <div class="sign">${t.stamp}</div>
     </div>
-    <div class="foot"><span></span><span>${t.made} · ${date(new Date(), true)}</span></div>`;
+    <div class="foot"><span>${t.stamp}</span><span>${t.made} · ${date(new Date(), true)}</span></div>`;
   return shell(opts.fontCss, `${t.invoice} ${v.number}`, [page]);
 }
 

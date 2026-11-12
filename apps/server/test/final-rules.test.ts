@@ -51,17 +51,17 @@ describe('финальные доработки Этапа 1', () => {
   const audit = async (action: string, objectId: string) =>
     (await t.pool.query(`select reason, new_values from audit_log where action = $1 and object_id = $2 order by id`, [action, objectId])).rows;
 
-  it('п. 3: запрос создают бухгалтер, менеджер и ГМ; владелец, кассир, склад — нет (API)', async () => {
+  it('п. 3: запрос создают бухгалтер, менеджер и ГМ (и владелец — docs/23); кассир, склад — нет (API)', async () => {
     const clientId = await newClient();
     await pay(clientId, 1_000_000).expect(201);
     for (const who of [acc(), mgr(), gm()]) await refund(who, clientId, 100_000).expect(201);
-    for (const who of [owner(), cash(), wh(), agents.cutter]) await refund(who, clientId, 100_000).expect(403);
+    for (const who of [cash(), wh(), agents.cutter]) await refund(who, clientId, 100_000).expect(403);
     const f = await fin(clientId);
     expect(f.refunds).toHaveLength(3);
     expect(f.refunds.every((r: { status: string }) => r.status === 'requested')).toBe(true); // ни один не подтверждён сам
     expect(f).toMatchObject({ advance: 1_000_000, refundsPending: 300_000, refundsToPayTotal: 0 });
     // Право в карточке — для показа кнопки
-    expect((await fin(clientId, owner())).can.requestRefund).toBe(false);
+    expect((await fin(clientId, owner())).can.requestRefund).toBe(true); // docs/23, п. 5
     expect((await fin(clientId, gm())).can.requestRefund).toBe(true);
     // Без суммы, способа или причины — нельзя
     await gm().post('/api/finance/refunds').send({ clientId, method: 'cash', reason: 'Причина', idempotencyKey: randomUUID() }).expect(400);

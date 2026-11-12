@@ -281,6 +281,7 @@ export const api = {
   requestRefund: (body: { clientId: string; amount: number; method: PaymentMethod; reason: string; idempotencyKey: string }) => call<{ id: string; number: string }>('POST', '/finance/refunds', body),
   decideRefund: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/finance/refunds/${id}/decide`, { approve, note }),
   payRefund: (id: string, method: PaymentMethod | null) => call<void>('POST', `/finance/refunds/${id}/pay`, { method }),
+  cancelRefund: (id: string, reason: string) => call<void>('POST', `/finance/refunds/${id}/cancel`, { reason }),
   reverseRefund: (id: string, reason: string) => call<void>('POST', `/finance/refunds/${id}/reverse`, { reason }),
   setCredit: (clientId: string, limit: number, days: number) => call<void>('PUT', `/finance/clients/${clientId}/credit`, { limit, days }),
   financeAttention: (signal?: AbortSignal) => call<FinanceAttention>('GET', '/finance/attention', undefined, signal),

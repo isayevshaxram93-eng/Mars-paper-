@@ -84,6 +84,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     'orders.all',
     'approvals.decide',
     'refunds.approve',
+    // docs/23, п. 5: владелец сам создаёт запрос на возврат и сам его одобряет; выплату отмечает кассир или бухгалтер.
+    'refunds.request',
     'payments.cancel',
     'credit.manage',
     'receiving.enter',

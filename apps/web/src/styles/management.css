@@ -315,3 +315,9 @@
   gap: 8px;
   align-items: center;
 }
+
+/* Дополнительные реквизиты (docs/23): подзаголовок внутри формы реквизитов, без отступов панели. */
+.form .req-extra-h {
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rule);
+}

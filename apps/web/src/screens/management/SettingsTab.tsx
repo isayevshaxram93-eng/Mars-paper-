@@ -1,4 +1,4 @@
-import { REQUIRED_REQUISITES, REQUISITE_FIELDS, missingRequisites, type AppSettingsView, type Requisites } from '@mars/shared';
+import { REQUIRED_REQUISITES, REQUISITE_FIELDS, invalidRequisites, missingRequisites, type AppSettingsView, type RequisiteField, type Requisites } from '@mars/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -6,6 +6,13 @@ import { api } from '../../api';
 import { formatDateTime } from '../../i18n';
 import { Icon } from '../../icons';
 import { ErrorNote, Field } from '../../ui';
+
+/** Основные реквизиты (обязательные + контакты) и дополнительные (docs/23, п. 2). */
+const MAIN: readonly RequisiteField[] = ['name', 'address', 'inn', 'bank', 'mfo', 'account', 'phone', 'email'];
+const EXTRA: readonly RequisiteField[] = ['vatCode', 'oked', 'director', 'accountant'];
+/** Цифровые поля: лишние символы и пробелы убираются при вводе; длина — по формату (docs/23, п. 3). */
+const DIGITS: Partial<Record<RequisiteField, number>> = { inn: 14, mfo: 5, account: 20, vatCode: 20 };
+const MAX_LEN: Partial<Record<RequisiteField, number>> = { address: 300, oked: 10, director: 120, accountant: 120, phone: 60, email: 120 };
 
 type Draft = Pick<AppSettingsView, 'company' | 'sheetCountTolerance' | 'reminderTemplates' | 'reserveDaysDefault' | 'paymentReminderDays'>;
 
@@ -24,6 +31,8 @@ export function SettingsTab() {
   const q = useQuery({ queryKey: ['settings'], queryFn: ({ signal }) => api.settings(signal) });
   const [d, setD] = useState<Draft | null>(null);
   const [saved, setSaved] = useState(false);
+  // Ошибку формата показываем после ухода из поля или после попытки сохранить, а не на первой цифре.
+  const [touched, setTouched] = useState<ReadonlySet<RequisiteField>>(new Set());
   useEffect(() => {
     if (q.data) setD(draftOf(q.data));
   }, [q.data]);
@@ -46,13 +55,43 @@ export function SettingsTab() {
     const u = q.data.updatedAt[k];
     return u ? t('mg.settings.changed', { at: formatDateTime(u.at, i18n.language), by: u.by ?? '—' }) : undefined;
   };
-  const digits = new Set<keyof Requisites>(['inn', 'mfo', 'account']);
+  const invalid = invalidRequisites(d.company);
+  const fieldError = (f: RequisiteField) => (touched.has(f) && invalid.includes(f) ? t(`mg.settings.fmt.${f}`) : null);
+  const optionalEmpty = REQUISITE_FIELDS.filter((f) => !REQUIRED_REQUISITES.includes(f) && !d.company[f].trim());
+  const input = (f: RequisiteField) => (
+    <Field
+      key={f}
+      label={REQUIRED_REQUISITES.includes(f) ? `${t(`mg.settings.f.${f}`)} · ${t('mg.settings.required')}` : t(`mg.settings.f.${f}`)}
+      hint={DIGITS[f] || f === 'oked' ? t(`mg.settings.fh.${f}`) : undefined}
+      error={fieldError(f)}
+    >
+      {(id, by) => (
+        <div className="inp">
+          <input
+            id={id}
+            aria-describedby={by}
+            aria-invalid={fieldError(f) ? true : undefined}
+            value={d.company[f]}
+            inputMode={DIGITS[f] ? 'numeric' : f === 'email' ? 'email' : undefined}
+            maxLength={DIGITS[f] ?? MAX_LEN[f] ?? 200}
+            onBlur={() => setTouched(new Set(touched).add(f))}
+            onChange={(e) => setCo(f, DIGITS[f] ? e.target.value.replace(/\D/g, '') : e.target.value)}
+          />
+        </div>
+      )}
+    </Field>
+  );
 
   return (
     <form
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
+        // Некорректные реквизиты не сохраняются (проверяет и сервер).
+        if (invalid.length) {
+          setTouched(new Set(REQUISITE_FIELDS));
+          return;
+        }
         save.mutate(d);
       }}
     >
@@ -74,26 +113,18 @@ export function SettingsTab() {
           ) : (
             <p className="hint">{t('mg.settings.companyReady')}</p>
           )}
-          {missingRequisites(d.company).length === 0 && REQUISITE_FIELDS.some((f) => !d.company[f].trim()) && (
-            <p className="hint">{t('mg.settings.companyOptional', { fields: REQUISITE_FIELDS.filter((f) => !d.company[f].trim()).map((f) => t(`mg.settings.f.${f}`)).join(', ') })}</p>
+          {missingRequisites(d.company).length === 0 && optionalEmpty.length > 0 && (
+            <p className="hint">{t('mg.settings.companyOptional', { fields: optionalEmpty.map((f) => t(`mg.settings.f.${f}`)).join(', ') })}</p>
           )}
-          <div className="grid2">
-            {REQUISITE_FIELDS.map((f) => (
-              <Field key={f} label={REQUIRED_REQUISITES.includes(f) ? `${t(`mg.settings.f.${f}`)} · ${t('mg.settings.required')}` : t(`mg.settings.f.${f}`)}>
-                {(id) => (
-                  <div className="inp">
-                    <input
-                      id={id}
-                      value={d.company[f]}
-                      inputMode={digits.has(f) ? 'numeric' : f === 'email' ? 'email' : undefined}
-                      maxLength={f === 'address' ? 300 : 200}
-                      onChange={(e) => setCo(f, digits.has(f) ? e.target.value.replace(/\D/g, '') : e.target.value)}
-                    />
-                  </div>
-                )}
-              </Field>
-            ))}
-          </div>
+          <div className="grid2">{MAIN.map(input)}</div>
+          <h3 className="list-h req-extra-h">{t('mg.settings.extra')}</h3>
+          <p className="hint">{t('mg.settings.extraHint')}</p>
+          <div className="grid2">{EXTRA.map(input)}</div>
+          {invalid.some((f) => touched.has(f)) && (
+            <p className="note warn-box" role="alert">
+              {t('mg.settings.formatBlocked')}
+            </p>
+          )}
           {changed('company') && <p className="hint">{changed('company')}</p>}
         </div>
       </section>

@@ -75,8 +75,9 @@ export interface RefundView {
    * Возврат аванса (замечание приёмки №1): requested — ждёт решения, аванс ещё не уменьшен;
    * approved — подтверждён, аванс уменьшен, ждёт выплаты; paid — выплачен; rejected — отклонён;
    * reversed — ошибочный возврат исправлен обратной операцией, деньги снова на счёте клиента.
+   * cancelled — главный менеджер отменил свой запрос до решения (docs/23); деньги не двигались.
    */
-  status: 'requested' | 'approved' | 'rejected' | 'paid' | 'reversed';
+  status: 'requested' | 'approved' | 'rejected' | 'paid' | 'reversed' | 'cancelled';
   /** Способ возврата указывается в запросе; у старых запросов может быть пустым до выплаты. */
   method: PaymentMethod | null;
   requestedAt: string;
@@ -84,6 +85,8 @@ export interface RefundView {
   /** Кто создал запрос — автору не показывается «Одобрить» (запрет самоподтверждения). */
   requestedById: string | null;
   decidedBy: string | null;
+  decidedById: string | null;
+  /** Причина отказа или, для отменённого запроса (cancelled), причина отмены. */
   decisionNote: string | null;
   paidBy: string | null;
   paidAt: string | null;

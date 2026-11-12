@@ -42,7 +42,8 @@ describe('управление: настройки и заместитель', (
     expect(before.reminderTemplates.ru).toContain('{client}');
     const company = { name: 'ТЕСТ — ООО «Пример»', address: 'г. Ташкент, вымышленная ул., 1', inn: '123456789', bank: 'Тестовый банк', mfo: '00000', account: '20208000000000000001', phone: '+998 71 000-00-00', email: '' };
     const after = (await gm().put('/api/settings').send({ company, sheetCountTolerance: 150, paymentReminderDays: 5 }).expect(200)).body;
-    expect(after.company).toEqual(company);
+    // Дополнительные реквизиты (docs/23), не переданные в запросе, — пустые.
+    expect(after.company).toEqual({ ...company, vatCode: '', oked: '', director: '', accountant: '' });
     expect(after.sheetCountTolerance).toBe(150);
     expect(after.paymentReminderDays).toBe(5);
     const { rows } = await t.pool.query(

@@ -8,12 +8,32 @@ export interface Requisites {
   bank: string;
   mfo: string;
   account: string;
+  /** Дополнительные реквизиты (docs/23, п. 2): регистрационный код плательщика НДС — если компания плательщик НДС. */
+  vatCode: string;
+  /** ОКЭД — код вида экономической деятельности. */
+  oked: string;
+  /** ФИО руководителя и бухгалтера — печатаются в подписях счёта. */
+  director: string;
+  accountant: string;
   phone: string;
   email: string;
 }
 
-export const EMPTY_REQUISITES: Requisites = { name: '', address: '', inn: '', bank: '', mfo: '', account: '', phone: '', email: '' };
-export const REQUISITE_FIELDS = ['name', 'address', 'inn', 'bank', 'mfo', 'account', 'phone', 'email'] as const;
+export const EMPTY_REQUISITES: Requisites = {
+  name: '',
+  address: '',
+  inn: '',
+  bank: '',
+  mfo: '',
+  account: '',
+  vatCode: '',
+  oked: '',
+  director: '',
+  accountant: '',
+  phone: '',
+  email: '',
+};
+export const REQUISITE_FIELDS = ['name', 'address', 'inn', 'bank', 'mfo', 'account', 'vatCode', 'oked', 'director', 'accountant', 'phone', 'email'] as const;
 export type RequisiteField = (typeof REQUISITE_FIELDS)[number];
 
 /**
@@ -26,6 +46,35 @@ export const REQUIRED_REQUISITES: readonly RequisiteField[] = ['name', 'address'
 /** Какие обязательные реквизиты не заполнены (пустой список — можно печатать). */
 export function missingRequisites(r: Partial<Requisites> | null | undefined): RequisiteField[] {
   return REQUIRED_REQUISITES.filter((f) => !(r?.[f] ?? '').trim());
+}
+
+/** Цифровые реквизиты: пробелы при вводе убираются (счёт часто пишут группами по 4 цифры). */
+export const DIGIT_REQUISITES = ['inn', 'mfo', 'account', 'vatCode'] as const;
+export function normalizeRequisite(field: RequisiteField, value: string): string {
+  return (DIGIT_REQUISITES as readonly string[]).includes(field) ? value.replace(/\s+/g, '') : value.trim();
+}
+
+/**
+ * Формат реквизитов Узбекистана (docs/23, п. 3). Пустое поле — «не заполнено», не ошибка формата.
+ * ИНН (СТИР) юридического лица — 9 цифр; законное исключение — индивидуальный предприниматель,
+ * у которого вместо ИНН может указываться ПИНФЛ (14 цифр). МФО банка — 5 цифр. Расчётный счёт — 20 цифр.
+ * Код НДС и ОКЭД строгой длины по заданию не требуют: проверяется только, что это цифры (в ОКЭД допускается точка),
+ * чтобы не заблокировать законное значение.
+ */
+export const REQUISITE_FORMATS: Partial<Record<RequisiteField, RegExp>> = {
+  inn: /^(\d{9}|\d{14})$/,
+  mfo: /^\d{5}$/,
+  account: /^\d{20}$/,
+  vatCode: /^\d{1,20}$/,
+  oked: /^\d[\d.]{0,9}$/,
+};
+
+/** Заполненные реквизиты в неверном формате (пустой список — можно сохранять). */
+export function invalidRequisites(r: Partial<Requisites> | null | undefined): RequisiteField[] {
+  return (Object.keys(REQUISITE_FORMATS) as RequisiteField[]).filter((f) => {
+    const v = normalizeRequisite(f, r?.[f] ?? '');
+    return v !== '' && !REQUISITE_FORMATS[f]!.test(v);
+  });
 }
 
 /** Шаблоны напоминаний WhatsApp (У9-16): подстановки в фигурных скобках. */

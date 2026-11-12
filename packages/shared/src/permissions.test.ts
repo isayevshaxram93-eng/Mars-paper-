@@ -37,7 +37,7 @@ const TZ_TABLE: Array<[Permission, string]> = [
   ['payments.cancel', '+...+..'],
   ['refunds.approve', '++.....'],
   // Замечание приёмки №1: запрос на возврат аванса создаёт и бухгалтер.
-  ['refunds.request', '.++.+..'],
+  ['refunds.request', '+++.+..'],
   ['refunds.payout', '...++..'],
   ['refunds.offset', '....+..'],
   // Ф8-4, К3-6: лимит устанавливают владелец и главный менеджер.

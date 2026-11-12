@@ -111,6 +111,14 @@ export class FinanceController {
     await this.finance.payRefund(ctx, id, parseBody(PayBody, body ?? {}).method, ip);
   }
 
+  /** Отмена своего запроса главным менеджером до решения владельца (docs/23, п. 4); права проверяет сервис. */
+  @Post('refunds/:id/cancel')
+  @RequirePermission('refunds.request')
+  @HttpCode(204)
+  async cancelRefund(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    await this.finance.cancelRefund(ctx, id, parseBody(CancelBody, body).reason, ip);
+  }
+
   /** Исправление ошибочного возврата обратной операцией (замечание приёмки №1, п. 14). */
   @Post('refunds/:id/reverse')
   @RequirePermission('refunds.approve')

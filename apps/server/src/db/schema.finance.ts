@@ -107,7 +107,7 @@ export const refunds = pgTable(
     check('refunds_amount_check', sql`${t.amount} > 0`),
     check(
       'refunds_status_check',
-      sql`${t.status} in ('requested', 'approved', 'rejected', 'paid', 'reversed') and (${t.status} <> 'paid' or ${t.method} is not null) and (${t.status} = 'reversed') = (${t.reverseReason} is not null)`,
+      sql`${t.status} in ('requested', 'approved', 'rejected', 'paid', 'reversed', 'cancelled') and (${t.status} <> 'paid' or ${t.method} is not null) and (${t.status} = 'reversed') = (${t.reverseReason} is not null) and (${t.status} <> 'cancelled' or (${t.decisionNote} is not null and ${t.decidedBy} = ${t.requestedBy}))`,
     ),
     check('refunds_method_check', sql`${t.method} is null or ${t.method} in ('cash', 'bank', 'card')`),
   ],

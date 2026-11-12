@@ -536,8 +536,8 @@ export class FinanceService {
     const { rows: r0 } = await tx.execute<{ client_id: string }>(sql`select client_id from refunds where id = ${id}`);
     if (!r0[0]) throw Errors.notFound();
     await this.lockClient(tx, r0[0].client_id);
-    const { rows } = await tx.execute<{ id: string; number: string; client_id: string; amount: string; status: string; method: PaymentMethod | null; requested_by: string | null; paid_at: Date | null }>(sql`
-      select id, number, client_id, amount, status, method, requested_by, paid_at from refunds where id = ${id} for update`);
+    const { rows } = await tx.execute<{ id: string; number: string; client_id: string; amount: string; status: string; method: PaymentMethod | null; requested_by: string | null; decided_by: string | null; paid_at: Date | null }>(sql`
+      select id, number, client_id, amount, status, method, requested_by, decided_by, paid_at from refunds where id = ${id} for update`);
     return rows[0]!;
   }
 
@@ -549,10 +549,16 @@ export class FinanceService {
   async decideRefund(ctx: AuthContext, id: string, approve: boolean, note: string | null, ip: string | null): Promise<void> {
     await this.db.transaction(async (tx) => {
       const r = await this.lockRefund(tx, id);
+      if (r.status === 'cancelled') throw conflict('Запрос отменён');
       if (r.status !== 'requested') throw conflict('Запрос уже рассмотрен');
-      // Запрет самоподтверждения (docs/22, п. 4): свой запрос главного менеджера подтверждает только владелец.
-      if (approve && r.requested_by === ctx.user.id) {
-        throw new AppError(HttpStatus.FORBIDDEN, 'FORBIDDEN', 'Свой запрос на возврат подтвердить нельзя: его подтверждает владелец');
+      // Запрет самоподтверждения (docs/22, п. 4): свой запрос главного менеджера решает только владелец;
+      // отозвать его ГМ может кнопкой «Отменить запрос» (docs/23, п. 4). Владелец свой запрос одобряет сам (docs/23, п. 5).
+      if (r.requested_by === ctx.user.id && ctx.user.role !== 'owner') {
+        throw new AppError(
+          HttpStatus.FORBIDDEN,
+          'FORBIDDEN',
+          approve ? 'Свой запрос на возврат подтвердить нельзя: его подтверждает владелец' : 'Свой запрос отклонить нельзя — отмените его с указанием причины',
+        );
       }
       // Причина отказа обязательна (docs/22, п. 6).
       if (!approve && (note ?? '').trim().length < 3) {
@@ -587,9 +593,43 @@ export class FinanceService {
       const r = await this.lockRefund(tx, id);
       const m = r.method ?? method;
       if (!m || !this.canReceive(ctx).includes(m)) throw Errors.forbidden();
-      if (r.status !== 'approved') throw conflict(r.status === 'paid' ? 'Возврат уже выплачен' : 'Возврат не подтверждён');
+      if (r.status !== 'approved') {
+        throw conflict(r.status === 'paid' ? 'Возврат уже выплачен' : r.status === 'cancelled' ? 'Запрос отменён — выплатить нельзя' : 'Возврат не подтверждён');
+      }
+      // Кто сам создал и сам одобрил запрос (владелец), тот выплату не отмечает (docs/23, п. 5).
+      if (r.requested_by === ctx.user.id && r.decided_by === ctx.user.id) {
+        throw new AppError(HttpStatus.FORBIDDEN, 'FORBIDDEN', 'Выплату по собственному запросу отмечает другой сотрудник: кассир или бухгалтер');
+      }
       await tx.execute(sql`update refunds set status = 'paid', method = ${m}, paid_by = ${ctx.user.id}, paid_at = now() where id = ${id}`);
       await this.audit.write(tx, { actorId: ctx.user.id, action: 'finance.refund_paid', objectType: 'refund', objectId: id, newValues: { number: r.number, amount: n(r.amount), method: m }, ip });
+    });
+  }
+
+  /**
+   * Отмена своего запроса главным менеджером (docs/23, п. 4): только до решения, только автором запроса,
+   * с обязательной причиной. Деньги не двигались (запрос аванс не уменьшал). Отменённый запрос нельзя
+   * одобрить или выплатить; кто, когда и почему отменил — в истории возврата и в журнале.
+   */
+  async cancelRefund(ctx: AuthContext, id: string, reason: string, ip: string | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const r = await this.lockRefund(tx, id);
+      if (r.requested_by !== ctx.user.id || ctx.user.role !== 'chief_manager') {
+        throw new AppError(HttpStatus.FORBIDDEN, 'FORBIDDEN', 'Отменить можно только свой запрос главного менеджера');
+      }
+      if (r.status === 'cancelled') throw conflict('Запрос уже отменён');
+      if (r.status !== 'requested') throw conflict('Запрос уже рассмотрен — отменить его можно только по правилам отмены подтверждённого возврата');
+      await tx.execute(sql`
+        update refunds set status = 'cancelled', decided_by = ${ctx.user.id}, decided_at = now(), decision_note = ${reason} where id = ${id}`);
+      await this.audit.write(tx, {
+        actorId: ctx.user.id,
+        action: 'finance.refund_cancelled',
+        objectType: 'refund',
+        objectId: id,
+        oldValues: { number: r.number, amount: n(r.amount), status: 'requested' },
+        newValues: { status: 'cancelled' },
+        reason,
+        ip,
+      });
     });
   }
 
@@ -671,6 +711,7 @@ export class FinanceService {
     requestedBy: (r.requested_name as string) ?? null,
     requestedById: (r.requested_by as string) ?? null,
     decidedBy: (r.decided_name as string) ?? null,
+    decidedById: (r.decided_by as string) ?? null,
     decisionNote: (r.decision_note as string) ?? null,
     paidBy: (r.paid_name as string) ?? null,
     paidAt: (r.paid_at as Date | null)?.toISOString() ?? null,
@@ -785,7 +826,7 @@ export class FinanceService {
   async refunds(ctx: AuthContext, status: 'open' | 'done'): Promise<RefundView[]> {
     if (!this.seesAll(ctx) && !hasPermission(ctx.user, 'refunds.approve')) throw Errors.forbidden();
     const { rows } = await this.pool.query(
-      `${this.REFUND_SELECT} where ${status === 'open' ? `r.status in ('requested', 'approved')` : `r.status in ('rejected', 'paid', 'reversed')`} order by r.requested_at desc limit 200`,
+      `${this.REFUND_SELECT} where ${status === 'open' ? `r.status in ('requested', 'approved')` : `r.status in ('rejected', 'paid', 'reversed', 'cancelled')`} order by r.requested_at desc limit 200`,
     );
     return rows.map(this.refundView);
   }
