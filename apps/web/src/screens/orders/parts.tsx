@@ -32,7 +32,7 @@ const STEPS: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issue
 /** Дорожка статуса (DESIGN.md, Status Track): пройденные шаги — бордовым. */
 export function StatusTrack({ status }: { status: OrderStatus }) {
   const { t } = useTranslation();
-  const cancelled = status === 'cancelled';
+  const cancelled = status === 'cancelled' || status === 'cancelling';
   const at = STEPS.indexOf(status === 'issued' ? 'closed' : status);
   return (
     <div className={`track${cancelled ? ' off' : ''}`}>

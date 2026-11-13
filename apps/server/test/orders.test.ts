@@ -390,15 +390,21 @@ describe('заказы', () => {
     await mgr().post(`/api/orders/${o.id}/workshop`).expect(204);
     await take(roll!, [o.lineId]).expect(204);
     await gm().post(`/api/orders/${o.id}/workshop/return`).expect(400);
-    // Главный менеджер отменяет заказ во время резки: резерв держится, пока рулон в резке
+    // Главный менеджер отменяет заказ во время резки: «Отменяется» (docs/26), резерв держится, пока рулон в резке
     await gm().post(`/api/orders/${o.id}/cancel`).send({ reason: 'Клиент отказался' }).expect(204);
+    expect((await order(o.id)).status).toBe('cancelling');
     expect(await hold(o.lineId)).toMatchObject({ kg: '142.6', status: 'active' });
     expect((await row(g))!.availableForSheetsKg).toBe('757.4');
     await remainder(roll!, '800').expect(200);
     expect(await hold(o.lineId)).toMatchObject({ status: 'cancelled' });
     expect((await row(g))!).toMatchObject({ totalKg: '800.0', availableForSheetsKg: '800.0' });
+    // Резчик сдаёт нарезанное (100 кг ≈ 701 л. 62×100), ГМ завершает отмену — листы на склад готовых
+    await cut().post(`/api/orders/${o.id}/lines/${o.lineId}/fact`).send({ actualKg: '100.0', actualSheets: 701 }).expect(200);
+    await gm().post(`/api/orders/${o.id}/cancel/finish`).expect(204);
     v = await order(o.id);
     expect(v.status).toBe('cancelled');
+    const { rows: made } = await t.pool.query(`select source, sheets from sheet_batches where line_id = $1`, [o.lineId]);
+    expect(made).toEqual([{ source: 'cancelled', sheets: 701 }]);
   });
 
   it('после цеха заказ меняет и отменяет только главный менеджер: второй резерв на разрезанную бумагу невозможен (Р-09)', async () => {

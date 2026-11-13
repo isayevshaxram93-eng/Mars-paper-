@@ -60,6 +60,11 @@ function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
   const agree = useOrderAction(order.id, (v: { accept: 'actual' | 'ordered' | 'recut'; note: string }) => api.agreeCount(order.id, line.id, v.accept, v.note), () => setMode('none'));
   const st = line.factState;
   if (!st || st === 'ok') return null;
+  // Заказ отменяется (docs/26): количество с клиентом не согласуется; ждём только сдачу листов резчиком.
+  const cancelling = order.status === 'cancelling';
+  if (cancelling && (st === 'none' || st === 'count_agree')) {
+    return order.cancelling?.awaitingFact.includes(line.id) ? <p className="muted small">{t('orders.cancelling.waitFact')}</p> : null;
+  }
   if (st === 'none') return <p className="muted small">{t('orders.fact.waiting')}</p>;
   const made = (line.actualSheets ?? 0) + line.batchSheets;
   const ordered = line.sheets ?? 0;
@@ -283,8 +288,10 @@ function OrderMoneyBlock({ o }: { o: OrderView }) {
   const [rejecting, setRejecting] = useState(false);
   const credit = useOrderAction(o.id, () => api.requestCredit(o.id));
   const decide = useOrderAction(o.id, (v: { approve: boolean; note: string | null }) => api.decideCredit(o.id, v.approve, v.approve ? Number(days || 0) : null, v.note), () => setRejecting(false));
-  if (o.status === 'cancelled' && m.paid === 0) return null;
-  const done = o.status === 'issued' || o.status === 'closed' || o.status === 'cancelled';
+  // Отменяется (docs/26): выдачи не будет — без «выдача запрещена»; оплата вернётся на счёт клиента при завершении.
+  const off = o.status === 'cancelled' || o.status === 'cancelling';
+  if (off && m.paid === 0) return null;
+  const done = o.status === 'issued' || o.status === 'closed' || off;
   return (
     <Sec title={t('fin.orderTitle')}>
       <div className="money-tiles small">
@@ -308,6 +315,7 @@ function OrderMoneyBlock({ o }: { o: OrderView }) {
         {done ? t(`fin.payState.${m.payState}`) : m.issueAllowed ? t('fin.issueAllowed') : t('fin.issueBlocked', { sum: fmtSum(m.left) })}
         {m.dueAt && m.debt > 0 && ` · ${t(m.overdue ? 'fin.overdueAt' : 'fin.dueAt', { date: formatDateTime(m.dueAt, i18n.language) })}`}
       </p>
+      {o.status === 'cancelling' && <p className="cl">{t('orders.cancelling.money')}</p>}
       {m.credit === 'approved' && <p className="cl">{t('fin.creditApproved', { days: m.creditDays ?? 0 })}</p>}
       {m.credit === 'requested' && <p className="cl">{t('fin.creditRequested')}</p>}
       {m.credit === 'rejected' && <p className="cl">{t('fin.creditRejected')}</p>}
@@ -417,7 +425,11 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
     case 'close_decided':
       return t(d.approve ? 'mg.ev.close_approved' : 'mg.ev.close_rejected');
     case 'cancelled':
-      return t('orders.ev.cancelled', { reason: d.reason });
+      return Array.isArray(d.stocked) && d.stocked.length
+        ? t('orders.ev.cancelledStocked', { reason: d.reason, batches: (d.stocked as string[]).join(', ') })
+        : t('orders.ev.cancelled', { reason: d.reason });
+    case 'cancel_started':
+      return t('orders.ev.cancelStarted', { reason: d.reason });
     case 'extended':
     case 'from_workshop':
     case 'to_workshop':
@@ -443,6 +455,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
   const toWorkshop = useOrderAction(id, () => api.toWorkshop(id));
   const fromWorkshop = useOrderAction(id, () => api.fromWorkshop(id));
   const cancel = useOrderAction(id, (r: string) => api.cancelOrder(id, r), close);
+  const finishCancel = useOrderAction(id, () => api.finishCancel(id));
   const change = useOrderAction(id, (r: string) => api.requestChange(id, r), close);
   const decide = useOrderAction(id, (v: { approve: boolean; note: string | null }) => api.decidePrice(id, v.approve, v.note), close);
   const decideChange = useOrderAction(id, (v: 'return' | 'cancel' | 'reject') => api.decideChange(id, v, null));
@@ -465,7 +478,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       </section>
     );
   }
-  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error ?? closeByFact.error ?? decideClose.error;
+  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? finishCancel.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error ?? closeByFact.error ?? decideClose.error;
   const shortage = o.lines.some((l) => l.shortageKg);
   return (
     <section className="panel ocard" aria-labelledby="oc-title">
@@ -546,7 +559,10 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
           )}
         </div>
         {mode === 'cancel' && (
-          <ReasonLine label={t('orders.card.cancelReason')} action={t('orders.card.cancel')} danger pending={cancel.isPending} onSubmit={(r) => cancel.mutate(r)} onClose={close} />
+          <>
+            {o.lines.some((l) => l.cuts.length > 0 || l.actualKg !== null) && <p className="cl">{t('orders.cancelling.hint')}</p>}
+            <ReasonLine label={t('orders.card.cancelReason')} action={t('orders.card.cancel')} danger pending={cancel.isPending} onSubmit={(r) => cancel.mutate(r)} onClose={close} />
+          </>
         )}
         {mode === 'close' && (
           <>
@@ -606,6 +622,31 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       {invForm && (
         <Sec title={t('mg.inv.new')}>
           <InvoiceForm order={o} onClose={() => setInvForm(false)} />
+        </Sec>
+      )}
+
+      {o.cancelling && (
+        <Sec title={t('orders.cancelling.title')}>
+          <p>{t('orders.cancelling.line', { who: o.cancelling.by ?? '—', at: formatDateTime(o.cancelling.at, i18n.language), reason: o.cancelReason ?? '' })}</p>
+          {o.cancelling.ready ? (
+            <p className="ok-note">
+              <Icon name="check" />
+              {t('orders.cancelling.ready')}
+            </p>
+          ) : (
+            <ul className="cl cancel-wait">
+              {o.cancelling.awaitingFact.length > 0 && <li>{t('orders.cancelling.waitFacts', { n: o.cancelling.awaitingFact.length })}</li>}
+              {o.cancelling.openRolls.length > 0 && <li>{t('orders.cancelling.waitRolls', { rolls: o.cancelling.openRolls.join(', ') })}</li>}
+            </ul>
+          )}
+          <p className="muted small">{t('orders.cancelling.lead')}</p>
+          {o.can.finishCancel && (
+            <div className="row-btns">
+              <button type="button" className="btn danger" disabled={finishCancel.isPending} onClick={() => finishCancel.mutate(undefined)}>
+                {t('orders.cancelling.finish')}
+              </button>
+            </div>
+          )}
         </Sec>
       )}
 
@@ -718,6 +759,8 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       <Sec title={t('orders.card.reserveTitle')}>
         {o.status === 'cancelled' || o.status === 'issued' || o.status === 'closed' ? (
           <p className="cl">{t('orders.card.noReserve')}</p>
+        ) : o.status === 'cancelling' ? (
+          <p className="cl">{t('orders.cancelling.reserve')}</p>
         ) : o.reserveUntil ? (
           <p className={o.reserveExpired ? 'err' : 'cl'}>
             {o.reserveExpired && <Icon name="clock" />}

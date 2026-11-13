@@ -472,7 +472,7 @@ export class StockService {
     );
     // Заказы «Передан в цех», которые ждут резки (З6-3): срочные — вверху (№125).
     const { rows: waiting } = await this.pool.query(
-      `select l.id, l.product_id, l.format_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.batch_sheets, l.made_before, o.number, o.urgent, c.name as client,
+      `select l.id, l.product_id, l.format_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.batch_sheets, l.made_before, o.number, o.urgent, o.status, c.name as client,
               coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
@@ -487,7 +487,7 @@ export class StockService {
     );
     const { rows: mineLines } = links.length
       ? await this.pool.query(
-          `select l.id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.batch_sheets, l.made_before, o.number, o.urgent, c.name as client,
+          `select l.id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.batch_sheets, l.made_before, o.number, o.urgent, o.status, c.name as client,
                   coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
              from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
              left join reservations r on r.id = l.reservation_id where l.id = any($1::uuid[])`,
@@ -495,13 +495,18 @@ export class StockService {
         )
       : { rows: [] as Array<Record<string, never>> };
     // Л-5: вес и количество листов вводит резчик, который резал позицию.
+    // Заказ «Отменяется» (docs/26): только позиции, по которым рулон взят после последней сдачи листов.
     const { rows: facts } = await this.pool.query(
       `select l.id, l.order_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.fact_state, l.actual_kg, l.actual_sheets, l.made_before, l.made_before_kg, l.batch_sheets,
-              o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
+              o.number, o.urgent, o.status, c.name as client, coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
-        where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status in ('in_workshop', 'ready')
+        where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status in ('in_workshop', 'ready', 'cancelling')
           and exists (select 1 from roll_cut_lines cl join roll_cuts k on k.id = cl.cut_id where cl.line_id = l.id and k.cutter_id = $1)
+          and (o.status <> 'cancelling' or l.fact_state = 'weight_recheck'
+               or exists (select 1 from roll_cut_lines cl join roll_cuts k on k.id = cl.cut_id
+                           where cl.line_id = l.id and k.taken_at > coalesce((select max(m.at) from sheet_measurements m
+                                                                              where m.line_id = l.id and m.kind in ('fact', 'recheck', 'recut')), '-infinity'::timestamptz)))
         order by o.urgent desc, o.workshop_at, l.position`,
       [ctx.user.id],
     );
@@ -529,6 +534,7 @@ export class StockService {
       batches: string | null;
       number: string;
       urgent: boolean;
+      status?: string;
       client: string;
       reserved: string;
     }) => ({
@@ -543,6 +549,7 @@ export class StockService {
       batches: l.batches ?? null,
       madeBefore: Number(l.made_before),
       toCut: sheetsToCut(l.sheets, Number(l.batch_sheets), Number(l.made_before)),
+      cancelling: l.status === 'cancelling',
     });
     // Резчик видит только свободные рулоны бумаги тех форматов, которые ждут резки —
     // «только при выборе рулона» (раздел 8 ТЗ).
@@ -863,7 +870,7 @@ export class StockService {
    *  - до ввода фактического веса: теоретический вес − учтённый расход рулонов;
    *  - после ввода веса, пока рулон позиции в резке: факт − учтённый расход (раздел 4.3 ТЗ);
    *  - после ввода веса, когда все рулоны позиции возвращены: 0 — бумага уже списана с рулонов;
-   *  - позиция отменена: держится, пока её рулон в резке, затем снимается.
+   *  - позиция отменена или заказ «Отменяется» (docs/26): держится, пока её рулон в резке, затем снимается.
    * Вызывается под замком группы позиции.
    */
   async recomputeLineHolds(tx: Tx, ctx: AuthContext, lineIds: string[]): Promise<void> {
@@ -878,11 +885,13 @@ export class StockService {
       covered: string;
       open_cuts: number;
       cuts: number;
+      order_status: string;
     }>(sql`
       select l.id, l.state, coalesce(l.cut_theoretical_kg, l.theoretical_kg) as theoretical_kg, l.actual_kg, l.reservation_id, r.status as res_status,
              coalesce((select sum(cl.share_kg) from roll_cut_lines cl where cl.line_id = l.id and cl.share_kg is not null), 0) as covered,
              (select count(*)::int from roll_cut_lines cl join roll_cuts c on c.id = cl.cut_id where cl.line_id = l.id and c.returned_at is null) as open_cuts,
-             (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts
+             (select count(*)::int from roll_cut_lines cl where cl.line_id = l.id) as cuts,
+             (select o.status from orders o where o.id = l.order_id) as order_status
         from order_lines l join reservations r on r.id = l.reservation_id
        where l.id in (${sql.join(lineIds.map((i) => sql`${i}::uuid`), sql`, `)}) and l.kind = 'sheets'
        for no key update of r`);
@@ -890,7 +899,8 @@ export class StockService {
       if (l.res_status !== 'active') continue;
       const base = l.actual_kg !== null ? kgToTenths(l.actual_kg) : reserveTenths(l.theoretical_kg);
       const left = Math.max(0, base - kgToTenths(l.covered));
-      const gone = l.state === 'cancelled' || l.state === 'replaced';
+      // Заказ отменяется: резать дальше не будут — бумага, не ушедшая в резку, освобождается, как только рулоны вернулись.
+      const gone = l.state === 'cancelled' || l.state === 'replaced' || l.order_status === 'cancelling';
       if (gone && l.open_cuts === 0) {
         await tx.execute(sql`
           update reservations set status = 'cancelled', closed_at = now(), closed_by = ${ctx.user.id},
@@ -1044,7 +1054,7 @@ export class StockService {
                 (select count(*)::int from roll_cuts c join roll_cut_lines cl on cl.cut_id = c.id join order_lines l on l.id = cl.line_id
                    join orders o on o.id = l.order_id
                   where c.id = (select c2.id from roll_cuts c2 where c2.unit_id = $1 and c2.returned_at is not null order by c2.returned_at desc limit 1)
-                    and o.status in ('in_workshop', 'ready')) as open
+                    and o.status in ('in_workshop', 'ready', 'cancelling')) as open
            from stock_movements m where m.unit_id = $1 order by m.id desc limit 1`,
         [unitId],
       );

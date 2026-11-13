@@ -84,13 +84,13 @@ export const orders = pgTable(
     index('orders_status_idx').on(t.status),
     check(
       'orders_status_check',
-      sql`${t.status} in ('placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelled')`,
+      sql`${t.status} in ('placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelling', 'cancelled')`,
     ),
     check('orders_approval_check', sql`${t.approval} in ('none', 'pending', 'approved', 'rejected')`),
     check('orders_days_check', sql`${t.reserveDays} in (1, 3, 7)`),
     check('orders_total_check', sql`${t.total} >= 0`),
     check('orders_credit_check', sql`${t.credit} in ('none', 'requested', 'approved', 'rejected') and (${t.creditDays} is null or ${t.creditDays} between 0 and 365)`),
-    check('orders_cancel_check', sql`(${t.status} = 'cancelled') = (${t.cancelReason} is not null)`),
+    check('orders_cancel_check', sql`(${t.status} in ('cancelling', 'cancelled')) = (${t.cancelReason} is not null)`),
   ],
 );
 
@@ -325,7 +325,7 @@ export const sheetBatches = pgTable(
     check('sheet_batches_weight_check', sql`${t.weightKg} is null or ${t.weightKg} > 0`),
     uniqueIndex('sheet_batches_number_key').on(t.number),
     uniqueIndex('sheet_batches_line_key').on(t.lineId, t.source),
-    check('sheet_batches_source_check', sql`${t.source} in ('surplus', 'closed')`),
+    check('sheet_batches_source_check', sql`${t.source} in ('surplus', 'closed', 'cancelled')`),
     index('sheet_batches_product_idx').on(t.productId, t.status),
     check('sheet_batches_sheets_check', sql`${t.sheets} > 0`),
     check('sheet_batches_status_check', sql`${t.status} in ('available', 'reserved', 'sold') and (${t.status} = 'available') = (${t.reservedLineId} is null)`),

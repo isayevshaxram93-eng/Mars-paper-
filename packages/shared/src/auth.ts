@@ -149,6 +149,7 @@ export const AUDIT_ACTIONS = [
   'order.created',
   'order.updated',
   'order.cancelled',
+  'order.cancel_started',
   'order.to_workshop',
   'order.from_workshop',
   'order.weighed',

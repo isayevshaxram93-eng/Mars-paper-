@@ -62,7 +62,7 @@ export class InvoicesService {
           select id, number, client_id, status from orders where id in (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)}) order by number`);
         if (os.length !== ids.length) throw Errors.notFound();
         if (new Set(os.map((o) => o.client_id)).size > 1) throw Errors.badRequest('В одном счёте — заказы одного клиента (У9-2)');
-        if (os.some((o) => o.status === 'cancelled')) throw Errors.badRequest('Отменённый заказ в счёт не включается');
+        if (os.some((o) => o.status === 'cancelled' || o.status === 'cancelling')) throw Errors.badRequest('Отменённый заказ в счёт не включается');
         const { rows: y } = await tx.execute<{ y: number }>(sql`select extract(year from now() at time zone 'Asia/Tashkent')::int as y`);
         const year = y[0]!.y;
         const { rows: seq } = await tx.execute<{ v: number }>(sql`

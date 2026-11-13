@@ -13,7 +13,7 @@ export type LineKind = (typeof LINE_KINDS)[number];
 /**
  * Статусы заказа (ТЗ 1.1, раздел 3.4, Предложено). «Закрыт» появляется вместе с оплатами (Шаг 8).
  */
-export const ORDER_STATUSES = ['placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelled'] as const;
+export const ORDER_STATUSES = ['placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelling', 'cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 /** Согласование цены ниже порога (№57, Ц4-1). */
@@ -299,6 +299,11 @@ export interface OrderView {
   createdAt: string;
   createdBy: string | null;
   cancelReason: string | null;
+  /**
+   * Отмена после начала резки (docs/26): заказ «Отменяется», пока резчик не сдаст нарезанные листы
+   * и не введёт остатки рулонов. awaitingFact — позиции без сданных листов, openRolls — рулоны в резке.
+   */
+  cancelling: { at: string; by: string | null; awaitingFact: string[]; openRolls: string[]; ready: boolean } | null;
   version: number;
   lines: OrderLineView[];
   events: OrderEventView[];
@@ -339,6 +344,8 @@ export interface OrderView {
     decideClose: boolean;
     /** ГМ отмечает проверку заказа прежнего правила (ВР-16). */
     reviewPricing: boolean;
+    /** Завершить отмену после сдачи листов и остатков (docs/26): ГМ и владелец. */
+    finishCancel: boolean;
   };
 }
 
@@ -367,6 +374,8 @@ export interface OrdersAttention {
   rejected: number;
   /** ГМ: заказы прежнего правила +0,75 %, оставшиеся без пересчёта (ВР-16). */
   legacy: Array<{ orderId: string; number: string; clientName: string; status: string; total: number; reason: 'paid' | 'issued' | 'closed' }>;
+  /** ГМ: заказы «Отменяется» (docs/26); ready — резчик всё сдал, отмену можно завершить. */
+  cancelling: Array<{ orderId: string; number: string; clientName: string; ready: boolean }>;
 }
 
 /** Позиция «Передан в цех» для экрана резчика (З6-3). */
@@ -386,6 +395,8 @@ export interface CutterOrderLine {
   madeBefore: number;
   /** Сколько листов нужно нарезать сейчас: всего − готовые со склада − изготовленные раньше (не меньше 0). */
   toCut: number;
+  /** Заказ отменяется (docs/26): резать дальше не нужно, сдать фактически нарезанное и остаток рулона. */
+  cancelling: boolean;
 }
 
 /** Сколько листов резчику нужно нарезать (замечание по Z-000006): только новая резка. */

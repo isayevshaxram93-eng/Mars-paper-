@@ -448,7 +448,7 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
       {f.orders.length > 0 && (
         <ul className="items money-orders">
           {f.orders.map((o) => {
-            const closed = o.status === 'issued' || o.status === 'closed' || o.status === 'cancelled';
+            const closed = o.status === 'issued' || o.status === 'closed' || o.status === 'cancelled' || o.status === 'cancelling';
             return (
               <li key={o.id} className="item wrap">
                 <div className="item-main">
@@ -462,7 +462,7 @@ export function ClientMoney({ me, clientId, openOrder }: { me: Me; clientId: str
                     )}{' '}
                     <span className={`badge ${o.payState === 'paid' ? 'ok' : o.payState === 'debt' ? 'bad' : 'warn'}`}>
                       <i aria-hidden="true" />
-                      {o.status === 'cancelled' ? t('orders.status.cancelled') : t(`fin.payState.${o.payState}`)}
+                      {o.status === 'cancelled' || o.status === 'cancelling' ? t(`orders.status.${o.status}`) : t(`fin.payState.${o.payState}`)}
                     </span>
                   </b>
                   <span className="cl">

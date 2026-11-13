@@ -31,7 +31,7 @@ export function OrdersAttention({ me }: { me: Me }) {
   });
   if (!enabled || !q.data) return null;
   const a = q.data;
-  const nothing = !a.approvals.length && !a.expired.length && !a.shortages.length && !a.rejected && !a.legacy.length;
+  const nothing = !a.approvals.length && !a.expired.length && !a.shortages.length && !a.rejected && !a.legacy.length && !a.cancelling.length;
   if (nothing) return null;
   return (
     <section className="panel" aria-labelledby="oa-title">
@@ -96,6 +96,20 @@ export function OrdersAttention({ me }: { me: Me }) {
                 {t('home.open')}
               </button>
             </div>
+          </li>
+        ))}
+        {a.cancelling.map((r) => (
+          <li key={`cancelling-${r.orderId}`} className="item wrap">
+            <Icon name={r.ready ? 'check' : 'clock'} />
+            <div className="item-main">
+              <b>{t('orders.att.cancelling', { number: r.number })}</b>
+              <span className="cl">
+                {r.clientName} · {t(r.ready ? 'orders.att.cancellingReady' : 'orders.att.cancellingWait')}
+              </span>
+            </div>
+            <button type="button" className="btn sm" onClick={() => open(r.orderId)}>
+              {t('home.open')}
+            </button>
           </li>
         ))}
         {a.legacy.map((r) => (

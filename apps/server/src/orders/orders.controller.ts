@@ -58,19 +58,22 @@ const CancelBody = z.object({ reason });
 const DecideBody = z.object({ approve: z.boolean(), note });
 const ChangeBody = z.object({ reason });
 const ChangeDecideBody = z.object({ decision: z.enum(['return', 'cancel', 'reject']), note });
-const FactBody = z.object({
-  actualSheets: z.number().int().min(1).max(MAX_SHEETS),
-  actualKg: z.string().transform((v, c) => {
+const kgField = (min: number) =>
+  z.string().transform((v, c) => {
     const t = parseKg(v);
-    if (t === null || t <= 0 || t > UNIT_WEIGHT_MAX_TENTHS * 20) {
+    if (t === null || t < min || t > UNIT_WEIGHT_MAX_TENTHS * 20) {
       c.addIssue({ code: 'custom', message: 'weight' });
       return z.NEVER;
     }
     return t;
-  }),
+  });
+// 0 листов и 0 кг — только «ничего не нарезано» при отмене заказа (docs/26): статус проверяет сервис.
+const FactBody = z.object({
+  actualSheets: z.number().int().min(0).max(MAX_SHEETS),
+  actualKg: kgField(0),
 });
 const ReasonOnly = z.object({ reason });
-const BatchWeightBody = z.object({ weightKg: FactBody.shape.actualKg });
+const BatchWeightBody = z.object({ weightKg: kgField(1) });
 const AgreeBody = z.object({ accept: z.enum(['actual', 'ordered', 'recut']), note: reason });
 const CreditDecideBody = z.object({ approve: z.boolean(), days: z.number().int().min(0).max(365).nullish().transform((v) => v ?? null), note });
 const BatchQuery = z.object({ productId: uuid.optional(), w: z.string().regex(/^\d{1,4}(\.\d)?$/).optional(), l: z.string().regex(/^\d{1,4}(\.\d)?$/).optional() });
@@ -134,6 +137,14 @@ export class OrdersController {
   @HttpCode(204)
   async cancel(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Body() body: unknown, @ClientIp() ip: string | null) {
     await this.orders.cancel(ctx, id, parseBody(CancelBody, body).reason, ip);
+  }
+
+  /** Завершить отмену после начала резки (docs/26): ГМ и владелец, когда резчик всё сдал. */
+  @Post(':id/cancel/finish')
+  @RequirePermission('orders.all')
+  @HttpCode(204)
+  async finishCancel(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @ClientIp() ip: string | null) {
+    await this.orders.finishCancel(ctx, id, ip);
   }
 
   @Post(':id/workshop')

@@ -522,3 +522,14 @@
   align-items: center;
   gap: 8px 12px;
 }
+
+/* Заказ отменяется (docs/26): резчику — не резать дальше, сдать нарезанное; в карточке — чего ждём. */
+.cut-cancel {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.cancel-wait {
+  margin: 0;
+  padding-left: 18px;
+}

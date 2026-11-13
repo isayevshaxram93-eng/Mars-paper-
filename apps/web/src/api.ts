@@ -263,6 +263,7 @@ export const api = {
   createOrder: (body: OrderBody & { clientId: string; idempotencyKey: string }) => call<{ id: string }>('POST', '/orders', body),
   updateOrder: (id: string, body: OrderBody & { version: number }) => call<void>('PUT', `/orders/${id}`, body),
   cancelOrder: (id: string, reason: string) => call<void>('POST', `/orders/${id}/cancel`, { reason }),
+  finishCancel: (id: string) => call<void>('POST', `/orders/${id}/cancel/finish`),
   toWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop`),
   fromWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop/return`),
   reportFact: (id: string, lineId: string, actualKg: string, actualSheets: number) => call<FactResult>('POST', `/orders/${id}/lines/${lineId}/fact`, { actualKg, actualSheets }),

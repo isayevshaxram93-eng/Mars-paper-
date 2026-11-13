@@ -35,8 +35,15 @@ function OrderLineText({ l }: { l: CutterOrderLine }) {
       <span className="muted small">
         {l.clientName} · {l.sheet}
       </span>
-      <span className="cut-qty">{t('cutter.qty.toCut', { n: num(l.toCut), word: word(l.toCut) })}</span>
-      {split && (
+      {l.cancelling ? (
+        <span className="warn cut-cancel" role="note">
+          <Icon name="alert" />
+          {t('cutter.cancel.lead')}
+        </span>
+      ) : (
+        <span className="cut-qty">{t('cutter.qty.toCut', { n: num(l.toCut), word: word(l.toCut) })}</span>
+      )}
+      {split && !l.cancelling && (
         <span className="cut-split muted small">
           <span>{t('cutter.qty.total', { n: num(l.sheets) })}</span>
           {l.batchSheets > 0 && <span>{t('cutter.qty.fromStock', { n: num(l.batchSheets), batches: l.batches ?? '' })}</span>}
@@ -235,9 +242,12 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
   // Предупреждение до сохранения, если количество отличается от «нарезать» (сохранить всё равно можно:
   // допуск ±100 листов и согласование с клиентом не меняются — Л-6).
   const [confirmDiff, setConfirmDiff] = useState(false);
-  const sheets = /^\d{1,8}$/.test(n.trim()) && Number(n) > 0 ? Number(n) : null;
-  const kg = parseKg(w);
-  const diff = sheets !== null && line.toCut > 0 ? sheets - line.toCut : 0;
+  // Заказ отменяется (docs/26): сдаётся фактически нарезанное, «ничего не нарезано» — 0 листов и 0 кг.
+  const cancelling = line.cancelling;
+  const sheets = /^\d{1,8}$/.test(n.trim()) && (Number(n) > 0 || cancelling) ? Number(n) : null;
+  const kg0 = parseKg(w);
+  const kg = kg0 !== null && (kg0 > 0 || (cancelling && sheets === 0)) ? kg0 : null;
+  const diff = sheets !== null && line.toCut > 0 && !cancelling ? sheets - line.toCut : 0;
   const save = useMutation({
     mutationFn: () => api.reportFact(line.orderId, line.lineId, w.trim(), sheets!),
     onSuccess: async (r) => {
@@ -253,7 +263,7 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
       className="cut-step"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!sheets || !kg) return;
+        if (sheets === null || kg === null) return;
         if (diff !== 0 && !confirmDiff) {
           setConfirmDiff(true);
           return;
@@ -276,7 +286,9 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
       </div>
       <div className="grid2">
         <div className="fld big-in">
-          <label htmlFor={`fn-${line.lineId}`}>{line.toCut > 0 ? t('cutter.fact.sheetsNeed', { n: num(line.toCut) }) : t('cutter.fact.sheets')}</label>
+          <label htmlFor={`fn-${line.lineId}`}>
+            {cancelling ? t('cutter.cancel.sheets') : line.toCut > 0 ? t('cutter.fact.sheetsNeed', { n: num(line.toCut) }) : t('cutter.fact.sheets')}
+          </label>
           <div className="inp">
             <input
               id={`fn-${line.lineId}`}
@@ -306,7 +318,8 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
         </p>
       )}
       <ErrorNote error={save.error} />
-      <button type="submit" className="btn primary xl" disabled={!sheets || !kg || save.isPending}>
+      {cancelling && <p className="muted small">{t('cutter.cancel.zero')}</p>}
+      <button type="submit" className="btn primary xl" disabled={sheets === null || kg === null || save.isPending}>
         {confirmDiff && diff !== 0 ? t('cutter.qty.saveAnyway') : t('cutter.fact.save')}
       </button>
       {confirmDiff && diff !== 0 && (
@@ -364,7 +377,7 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
               <FactForm
                 key={r.lineId}
                 roll={r}
-                line={{ ...r, sheets: 0, reservedKg: '0', recheck: false, previous: null, madeBefore: 0, batchSheets: 0, batches: null, toCut: 0 }}
+                line={{ ...r, sheets: 0, reservedKg: '0', recheck: false, previous: null, madeBefore: 0, batchSheets: 0, batches: null, toCut: 0, cancelling: false }}
                 onSaved={setSaved}
               />
             ))}
