@@ -102,9 +102,9 @@ export function OrdersAttention({ me }: { me: Me }) {
           <li key={`cancelling-${r.orderId}`} className="item wrap">
             <Icon name={r.ready ? 'check' : 'clock'} />
             <div className="item-main">
-              <b>{t('orders.att.cancelling', { number: r.number })}</b>
+              <b>{t(r.kind === 'close' ? 'orders.att.closing' : 'orders.att.cancelling', { number: r.number })}</b>
               <span className="cl">
-                {r.clientName} · {t(r.ready ? 'orders.att.cancellingReady' : 'orders.att.cancellingWait')}
+                {r.clientName} · {t(r.ready ? (r.kind === 'close' ? 'orders.att.closingReady' : 'orders.att.cancellingReady') : 'orders.att.cancellingWait')}
               </span>
             </div>
             <button type="button" className="btn sm" onClick={() => open(r.orderId)}>

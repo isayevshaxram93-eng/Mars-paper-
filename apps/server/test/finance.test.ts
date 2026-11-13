@@ -436,7 +436,7 @@ describe('финансы', () => {
     await mgr().post('/api/orders').send({ clientId, lines: [{ ...sheetsLine(g, 200, SIZE, SIZE), batchIds: [a] }] }).expect(409);
   });
 
-  it('резка целого рулона для одного клиента: к оплате 100 % веса рулона по цене с резкой (решения 5, 6, ВР-6)', async () => {
+  it('резка целого рулона для одного клиента: к оплате 100 % веса рулона по цене с резкой (Л-2, ВР-6; решение владельца 9 ноября №4)', async () => {
     const clientId = await newClient();
     const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 10_000 });
     const [roll] = await inStock(g, ['800']);

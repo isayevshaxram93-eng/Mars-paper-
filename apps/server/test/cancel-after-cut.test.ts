@@ -56,7 +56,8 @@ describe('отмена после начала резки', () => {
     return { id: o.body.id as string, lineId: (await order(o.body.id)).lines[0].id as string };
   }
   const take = (unitId: string, lineIds: string[]) => cut().post(`/api/stock/cutter/${unitId}/take`).send({ lineIds });
-  const fact = (o: { id: string; lineId: string }, kg: string, sheets: number) => cut().post(`/api/orders/${o.id}/lines/${o.lineId}/fact`).send({ actualKg: kg, actualSheets: sheets });
+  const fact = (o: { id: string; lineId: string }, kg: string, sheets: number, reason?: string) =>
+    cut().post(`/api/orders/${o.id}/lines/${o.lineId}/fact`).send({ actualKg: kg, actualSheets: sheets, ...(reason ? { reason } : {}) });
   const remainder = (unitId: string, kg: string) => cut().post(`/api/stock/cutter/${unitId}/remainder`).send({ remainderKg: kg });
   const cancel = (id: string, who: Agent = gm(), reason = 'Клиент отказался') => who.post(`/api/orders/${id}/cancel`).send({ reason });
   const finish = (id: string, who: Agent = gm()) => who.post(`/api/orders/${id}/cancel/finish`);
@@ -240,7 +241,7 @@ describe('отмена после начала резки', () => {
     expect((await order(o.id)).status).toBe('cancelling');
     await fact(o, '5.0', 0).expect(400);
     await fact(o, '0', 5).expect(400);
-    await fact(o, '0', 0).expect(200);
+    await fact(o, '0', 0, 'Рулон не резали').expect(200);
     await remainder(roll!, '400').expect(200);
     await finish(o.id, own()).expect(204);
     expect((await order(o.id)).status).toBe('cancelled');
@@ -406,7 +407,7 @@ describe('отмена после начала резки', () => {
     if (tk.status === 204) {
       expect(v.status).toBe('cancelling');
       expect(v.cancelling.openRolls).toHaveLength(1);
-      await fact(o, '0', 0).expect(200);
+      await fact(o, '0', 0, 'Рулон не резали').expect(200);
       await remainder(roll!, '400').expect(200);
       await finish(o.id).expect(204);
     } else {

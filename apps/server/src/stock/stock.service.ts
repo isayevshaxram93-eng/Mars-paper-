@@ -74,6 +74,9 @@ const GROUP_JOIN = `
 /** Разница веса со знаком: −3.0 / +5.0 (Л-13). */
 const signedKg = (t: number) => `${t > 0 ? '+' : t < 0 ? '−' : ''}${tenthsToKg(Math.abs(t))}`;
 
+/** Остановка работы над заказом: отмена (docs/26) или «Закрыть по факту» (docs/27). */
+const stopOf = (status: string | undefined): 'cancel' | 'close' | null => (status === 'cancelling' ? 'cancel' : status === 'closing' ? 'close' : null);
+
 @Injectable()
 export class StockService {
   constructor(
@@ -501,25 +504,35 @@ export class StockService {
               o.number, o.urgent, o.status, c.name as client, coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
-        where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status in ('in_workshop', 'ready', 'cancelling')
+        where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status in ('in_workshop', 'ready', 'cancelling', 'closing')
           and exists (select 1 from roll_cut_lines cl join roll_cuts k on k.id = cl.cut_id where cl.line_id = l.id and k.cutter_id = $1)
-          and (o.status <> 'cancelling' or l.fact_state = 'weight_recheck'
+          and (o.status not in ('cancelling', 'closing') or l.fact_state = 'weight_recheck'
                or exists (select 1 from roll_cut_lines cl join roll_cuts k on k.id = cl.cut_id
                            where cl.line_id = l.id and k.taken_at > coalesce((select max(m.at) from sheet_measurements m
                                                                               where m.line_id = l.id and m.kind in ('fact', 'recheck', 'recut')), '-infinity'::timestamptz)))
         order by o.urgent desc, o.workshop_at, l.position`,
       [ctx.user.id],
     );
-    // Целые рулоны, проданные с резкой (решения 5, 6): режется весь рулон клиента.
+    // Целые рулоны, проданные с резкой (Л-2; ВР-6, docs/20): к оплате весь рулон, листы — для контроля.
     const { rows: rollCuts } = await this.pool.query(
-      `select l.id, l.order_id, l.reservation_id, l.sheet_width_cm, l.sheet_length_cm, o.number, o.urgent, c.name as client
+      `select l.id, l.order_id, l.reservation_id, l.sheet_width_cm, l.sheet_length_cm, o.number, o.urgent, o.status, c.name as client
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
-        where l.kind = 'rolls' and l.state = 'open' and l.fact_state = 'none' and o.status = 'in_workshop'
+        where l.kind = 'rolls' and l.sheet_width_cm is not null and l.state = 'open' and l.fact_state = 'none'
+          and (o.status = 'in_workshop' or (o.status in ('cancelling', 'closing') and o.workshop_at is not null))
         order by o.urgent desc, o.workshop_at, l.position`,
     );
+    // Рулоны клиента при отмене или «Закрыть по факту» (docs/27): подтвердить каждый — «не трогал» или остаток.
+    const { rows: reports } = await this.pool.query(
+      `select l.id, l.order_id, l.reservation_id, l.sheet_width_cm, l.sheet_length_cm, l.fact_state, l.actual_sheets, l.actual_kg,
+              o.number, o.status, c.name as client
+         from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
+        where l.kind = 'rolls' and l.sheet_width_cm is not null and l.state = 'open' and l.roll_report_at is null
+          and o.status in ('cancelling', 'closing') and o.workshop_at is not null
+        order by o.updated_at, l.position`,
+    );
     const { rows: rollUnits } = await this.pool.query(
-      `select number, current_weight_kg, reservation_id from stock_units where reservation_id = any($1::uuid[]) order by number`,
-      [rollCuts.map((l) => l.reservation_id)],
+      `select id, number, current_weight_kg, reservation_id from stock_units where reservation_id = any($1::uuid[]) and state = 'reserved' order by number`,
+      [[...rollCuts, ...reports].map((l) => l.reservation_id)],
     );
     const cm = UNITS[ctx.user.locale].cm;
     // Резчику — сколько нарезать сейчас, а не всё количество позиции: готовые листы со склада
@@ -549,7 +562,8 @@ export class StockService {
       batches: l.batches ?? null,
       madeBefore: Number(l.made_before),
       toCut: sheetsToCut(l.sheets, Number(l.batch_sheets), Number(l.made_before)),
-      cancelling: l.status === 'cancelling',
+      cancelling: l.status === 'cancelling' || l.status === 'closing',
+      stop: stopOf(l.status),
     });
     // Резчик видит только свободные рулоны бумаги тех форматов, которые ждут резки —
     // «только при выборе рулона» (раздел 8 ТЗ).
@@ -589,6 +603,19 @@ export class StockService {
         clientName: l.client,
         sheet: `${Number(l.sheet_width_cm)}×${Number(l.sheet_length_cm)} ${cm}`,
         units: rollUnits.filter((u) => u.reservation_id === l.reservation_id).map((u) => ({ number: u.number, weightKg: kg(u.current_weight_kg)! })),
+        stop: stopOf(l.status),
+      })),
+      rollReports: reports.map((l) => ({
+        orderId: l.order_id,
+        lineId: l.id,
+        orderNumber: l.number,
+        clientName: l.client,
+        sheet: `${Number(l.sheet_width_cm)}×${Number(l.sheet_length_cm)} ${cm}`,
+        stop: stopOf(l.status) ?? 'cancel',
+        factDone: l.fact_state !== 'none',
+        actualSheets: l.actual_sheets ?? 0,
+        actualKg: kg(l.actual_kg),
+        units: rollUnits.filter((u) => u.reservation_id === l.reservation_id).map((u) => ({ id: u.id, number: u.number, weightKg: kg(u.current_weight_kg)! })),
       })),
     };
   }
@@ -704,6 +731,65 @@ export class StockService {
       });
       return { usedKg: tenthsToKg(used), extraKg: tenthsToKg(extra) };
     });
+  }
+
+  /** Рулоны резерва позиции под замком (вызывается под замком группы); вес — в десятых кг. */
+  async lockReservedUnits(tx: Tx, reservationId: string): Promise<Array<{ id: string; number: string; current: number }>> {
+    const { rows } = await tx.execute<{ id: string; number: string; current: string; state: string }>(sql`
+      select id, number, current_weight_kg as current, state from stock_units where reservation_id = ${reservationId} order by number for update`);
+    if (!rows.length || rows.some((u) => u.state !== 'reserved')) throw stockConflict('Рулоны позиции уже выданы или учтены');
+    return rows.map((u) => ({ id: u.id, number: u.number, current: kgToTenths(u.current) }));
+  }
+
+  /**
+   * Учёт рулонов клиента после резки при отмене или «Закрыть по факту» (docs/27). Вызывается под замком группы и рулонов.
+   *  - «не трогал» (remainder = null): рулон свободен с прежним весом, движений нет;
+   *  - остаток: запись резки «рулон клиента» без времени начала (неизвестно), со временем ввода и резчиком;
+   *    одно движение «возврат после резки» (вес до → остаток); остаток > 0 — рулон свободен, 0 — израсходован.
+   * Резерв позиции закрывается: «выполнен», если бумага израсходована, иначе «отменён».
+   */
+  async reportClientRolls(
+    tx: Tx,
+    ctx: AuthContext,
+    reservationId: string,
+    lineId: string,
+    entries: Array<{ id: string; number: string; current: number; remainder: number | null }>,
+    reason: string,
+  ): Promise<Array<{ unit: string; untouched: boolean; before: string; remainder: string; used: string }>> {
+    const out: Array<{ unit: string; untouched: boolean; before: string; remainder: string; used: string }> = [];
+    let used = 0;
+    for (const e of entries) {
+      if (e.remainder === null) {
+        await tx.execute(sql`update stock_units set state = 'free', reservation_id = null, updated_at = now() where id = ${e.id} and state = 'reserved'`);
+        out.push({ unit: e.number, untouched: true, before: tenthsToKg(e.current), remainder: tenthsToKg(e.current), used: '0.0' });
+        continue;
+      }
+      const u = e.current - e.remainder;
+      used += u;
+      const { rows: cut } = await tx.execute<{ id: string }>(sql`
+        insert into roll_cuts (unit_id, cutter_id, before_kg, kind, taken_at, remainder_kg, used_kg, extra_kg, returned_at)
+        values (${e.id}, ${ctx.user.id}, ${tenthsToKg(e.current)}, 'client_roll', null, ${tenthsToKg(e.remainder)}, ${tenthsToKg(u)}, '0', now())
+        returning id`);
+      await tx.execute(sql`insert into roll_cut_lines (cut_id, line_id, share_kg) values (${cut[0]!.id}, ${lineId}, ${tenthsToKg(u)})`);
+      await this.move(tx, ctx, { id: e.id, current: e.current }, 'cut_return', e.remainder, {
+        state: e.remainder > 0 ? 'free' : 'used_up',
+        reservationId,
+        reason: `${reason}: рулон клиента, остаток после резки (время начала резки не зафиксировано)`,
+      });
+      out.push({ unit: e.number, untouched: false, before: tenthsToKg(e.current), remainder: tenthsToKg(e.remainder), used: tenthsToKg(u) });
+    }
+    await tx.execute(sql`
+      update reservations set status = ${used > 0 ? 'done' : 'cancelled'}, closed_at = now(), closed_by = ${ctx.user.id}, close_reason = ${reason}
+       where id = ${reservationId} and status = 'active'`);
+    await this.audit.write(tx, {
+      actorId: ctx.user.id,
+      action: 'stock.client_rolls_reported',
+      objectType: 'reservation',
+      objectId: reservationId,
+      newValues: { line: lineId, units: out, usedKg: tenthsToKg(used) },
+      reason,
+    });
+    return out;
   }
 
   /** Блокировка рулона вместе с замком его группы (порядок: группа → рулон). */
@@ -870,7 +956,7 @@ export class StockService {
    *  - до ввода фактического веса: теоретический вес − учтённый расход рулонов;
    *  - после ввода веса, пока рулон позиции в резке: факт − учтённый расход (раздел 4.3 ТЗ);
    *  - после ввода веса, когда все рулоны позиции возвращены: 0 — бумага уже списана с рулонов;
-   *  - позиция отменена или заказ «Отменяется» (docs/26): держится, пока её рулон в резке, затем снимается.
+   *  - позиция отменена или заказ «Отменяется» / «Закрывается» (docs/26, docs/27): держится, пока её рулон в резке, затем снимается.
    * Вызывается под замком группы позиции.
    */
   async recomputeLineHolds(tx: Tx, ctx: AuthContext, lineIds: string[]): Promise<void> {
@@ -900,7 +986,7 @@ export class StockService {
       const base = l.actual_kg !== null ? kgToTenths(l.actual_kg) : reserveTenths(l.theoretical_kg);
       const left = Math.max(0, base - kgToTenths(l.covered));
       // Заказ отменяется: резать дальше не будут — бумага, не ушедшая в резку, освобождается, как только рулоны вернулись.
-      const gone = l.state === 'cancelled' || l.state === 'replaced' || l.order_status === 'cancelling';
+      const gone = l.state === 'cancelled' || l.state === 'replaced' || l.order_status === 'cancelling' || l.order_status === 'closing';
       if (gone && l.open_cuts === 0) {
         await tx.execute(sql`
           update reservations set status = 'cancelled', closed_at = now(), closed_by = ${ctx.user.id},
@@ -1054,7 +1140,7 @@ export class StockService {
                 (select count(*)::int from roll_cuts c join roll_cut_lines cl on cl.cut_id = c.id join order_lines l on l.id = cl.line_id
                    join orders o on o.id = l.order_id
                   where c.id = (select c2.id from roll_cuts c2 where c2.unit_id = $1 and c2.returned_at is not null order by c2.returned_at desc limit 1)
-                    and o.status in ('in_workshop', 'ready', 'cancelling')) as open
+                    and o.status in ('in_workshop', 'ready', 'cancelling', 'closing')) as open
            from stock_movements m where m.unit_id = $1 order by m.id desc limit 1`,
         [unitId],
       );

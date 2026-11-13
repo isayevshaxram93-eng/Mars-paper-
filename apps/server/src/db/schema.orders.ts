@@ -84,7 +84,7 @@ export const orders = pgTable(
     index('orders_status_idx').on(t.status),
     check(
       'orders_status_check',
-      sql`${t.status} in ('placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelling', 'cancelled')`,
+      sql`${t.status} in ('placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'closing', 'cancelling', 'cancelled')`,
     ),
     check('orders_approval_check', sql`${t.approval} in ('none', 'pending', 'approved', 'rejected')`),
     check('orders_days_check', sql`${t.reserveDays} in (1, 3, 7)`),
@@ -138,6 +138,12 @@ export const orderLines = pgTable(
     weighedAt: timestamp('weighed_at', { withTimezone: true }),
     weighedBy: uuid('weighed_by').references(() => users.id),
     /**
+     * Целый рулон с резкой (Л-2, ВР-6): при отмене или «Закрыть по факту» резчик подтверждает каждый рулон
+     * позиции — «не трогал» или остаток (docs/27). Кто и когда ввёл.
+     */
+    rollReportAt: timestamp('roll_report_at', { withTimezone: true }),
+    rollReportBy: uuid('roll_report_by').references(() => users.id),
+    /**
      * Проверка факта (Л-5, Л-6): none — факта нет; weight_recheck — вес вне допуска, нужна повторная
      * проверка резчиком; weight_confirm — после проверки ждёт подтверждения менеджера;
      * count_agree — количество вне допуска, нужно согласование с клиентом; ok — проверено.
@@ -171,6 +177,10 @@ export const orderLines = pgTable(
       sql`(${t.kind} = 'sheets') = (${t.sheets} is not null and ${t.theoreticalKg} is not null) and (${t.kind} = 'packs') <= (${t.sheetWidthCm} is null) and (${t.sheetWidthCm} is null) = (${t.sheetLengthCm} is null) and (${t.kind} <> 'sheets' or ${t.sheetWidthCm} is not null)`,
     ),
     check('order_lines_sheets_positive', sql`${t.sheets} is null or ${t.sheets} > 0`),
+    check(
+      'order_lines_roll_report_check',
+      sql`(${t.rollReportAt} is null) = (${t.rollReportBy} is null) and (${t.rollReportAt} is null or (${t.kind} = 'rolls' and ${t.sheetWidthCm} is not null))`,
+    ),
     check('order_lines_actual_check', sql`${t.actualKg} is null or ((${t.kind} = 'sheets' or ${t.sheetWidthCm} is not null) and ${t.actualKg} > 0)`),
     check(
       'order_lines_fact_check',
@@ -243,7 +253,13 @@ export const rollCuts = pgTable(
       .notNull()
       .references(() => users.id),
     beforeKg: numeric('before_kg', { precision: 12, scale: 1 }).notNull(),
-    takenAt: timestamp('taken_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * take — резчик взял рулон («Взять рулон»): время взятия известно.
+     * client_roll — целый рулон клиента с резкой (Л-2, ВР-6, docs/27): взятия в программе нет, время начала резки
+     * неизвестно (taken_at пусто); returned_at — когда резчик ввёл остаток, cutter_id — кто ввёл.
+     */
+    kind: text('kind').notNull().default('take'),
+    takenAt: timestamp('taken_at', { withTimezone: true }).defaultNow(),
     remainderKg: numeric('remainder_kg', { precision: 12, scale: 1 }),
     usedKg: numeric('used_kg', { precision: 12, scale: 1 }),
     /** Расход сверх резерва выбранных заказов (отходы, листы тяжелее расчёта; З6-4). */
@@ -253,6 +269,11 @@ export const rollCuts = pgTable(
   (t) => [
     // Рулон в работе — одна открытая резка.
     uniqueIndex('roll_cuts_open_key').on(t.unitId).where(sql`${t.returnedAt} is null`),
+    check(
+      'roll_cuts_kind_check',
+      sql`${t.kind} in ('take', 'client_roll') and (${t.kind} = 'client_roll' or ${t.takenAt} is not null)
+          and (${t.kind} = 'take' or (${t.takenAt} is null and ${t.returnedAt} is not null))`,
+    ),
     check(
       'roll_cuts_return_check',
       sql`(${t.returnedAt} is null) = (${t.remainderKg} is null) and (${t.returnedAt} is null) = (${t.usedKg} is null)

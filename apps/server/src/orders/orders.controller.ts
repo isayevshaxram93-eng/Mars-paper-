@@ -67,10 +67,20 @@ const kgField = (min: number) =>
     }
     return t;
   });
-// 0 листов и 0 кг — только «ничего не нарезано» при отмене заказа (docs/26): статус проверяет сервис.
+// 0 пригодных листов — только при отмене или «Закрыть по факту» и с причиной (docs/26, docs/27): статус проверяет сервис.
 const FactBody = z.object({
   actualSheets: z.number().int().min(0).max(MAX_SHEETS),
   actualKg: kgField(0),
+  reason: z.string().trim().min(3).max(500).nullish().transform((v) => v ?? null),
+});
+/** Каждый рулон позиции «целый рулон с резкой»: remainderKg = null — «не трогал» (docs/27). */
+const RollReportBody = z.object({
+  units: z
+    .array(z.object({ unitId: z.string().uuid(), remainderKg: z.union([kgField(0), z.null()]) }))
+    .min(1)
+    .max(50),
+  /** Почему бумага израсходована, а пригодных листов нет (брак, отходы) — обязательна в этом случае. */
+  reason: z.string().trim().min(3).max(500).nullish().transform((v) => v ?? null),
 });
 const ReasonOnly = z.object({ reason });
 const BatchWeightBody = z.object({ weightKg: kgField(1) });
@@ -139,6 +149,14 @@ export class OrdersController {
     await this.orders.cancel(ctx, id, parseBody(CancelBody, body).reason, ip);
   }
 
+  /** Завершить «Закрыть по факту» после ответа резчика (docs/27): ГМ и владелец. */
+  @Post(':id/close/finish')
+  @RequirePermission('orders.all')
+  @HttpCode(204)
+  async finishClose(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @ClientIp() ip: string | null) {
+    await this.orders.finishClose(ctx, id, ip);
+  }
+
   /** Завершить отмену после начала резки (docs/26): ГМ и владелец, когда резчик всё сдал. */
   @Post(':id/cancel/finish')
   @RequirePermission('orders.all')
@@ -166,7 +184,16 @@ export class OrdersController {
   @HttpCode(200)
   async fact(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
     const b = parseBody(FactBody, body);
-    return this.orders.reportFact(ctx, id, lineId, { actualTenths: b.actualKg, actualSheets: b.actualSheets }, ip);
+    return this.orders.reportFact(ctx, id, lineId, { actualTenths: b.actualKg, actualSheets: b.actualSheets, reason: b.reason }, ip);
+  }
+
+  /** Резчик подтверждает каждый рулон клиента при отмене или «Закрыть по факту» (docs/27). */
+  @Post(':id/lines/:lineId/roll-report')
+  @RequirePermission('cutting.work')
+  @HttpCode(200)
+  async rollReport(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Param('lineId') lineId: string, @Body() body: unknown, @ClientIp() ip: string | null) {
+    const b = parseBody(RollReportBody, body);
+    return this.orders.reportRolls(ctx, id, lineId, b.units.map((u) => ({ unitId: u.unitId, remainderTenths: u.remainderKg })), b.reason, ip);
   }
 
   @Post(':id/credit')

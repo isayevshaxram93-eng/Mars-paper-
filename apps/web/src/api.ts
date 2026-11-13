@@ -266,7 +266,10 @@ export const api = {
   finishCancel: (id: string) => call<void>('POST', `/orders/${id}/cancel/finish`),
   toWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop`),
   fromWorkshop: (id: string) => call<void>('POST', `/orders/${id}/workshop/return`),
-  reportFact: (id: string, lineId: string, actualKg: string, actualSheets: number) => call<FactResult>('POST', `/orders/${id}/lines/${lineId}/fact`, { actualKg, actualSheets }),
+  reportFact: (id: string, lineId: string, actualKg: string, actualSheets: number, reason?: string) =>
+    call<FactResult>('POST', `/orders/${id}/lines/${lineId}/fact`, { actualKg, actualSheets, ...(reason ? { reason } : {}) }),
+  rollReport: (id: string, lineId: string, units: Array<{ unitId: string; remainderKg: string | null }>, reason?: string) =>
+    call<{ usedKg: string }>('POST', `/orders/${id}/lines/${lineId}/roll-report`, { units, ...(reason ? { reason } : {}) }),
   confirmWeight: (id: string, lineId: string, reason: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/confirm-weight`, { reason }),
   agreeCount: (id: string, lineId: string, accept: 'actual' | 'ordered' | 'recut', note: string) => call<void>('POST', `/orders/${id}/lines/${lineId}/agree-count`, { accept, note }),
   sheetBatches: (signal?: AbortSignal, f?: { productId: string; w: string; l: string }) =>
@@ -323,7 +326,8 @@ export const api = {
   correctWaybill: (id: string, body: { name: string; phone: string; plate: string; note: string | null; reason: string }) =>
     call<{ id: string; number: string }>('POST', `/waybills/${id}/corrections`, body),
   decideWaybillCorrection: (cid: string, approve: boolean, note: string | null) => call<void>('POST', `/waybills/corrections/${cid}/decide`, { approve, note }),
-  closeOrder: (id: string, reason: string) => call<{ state: 'closed' | 'requested' }>('POST', `/orders/${id}/close`, { reason }),
+  closeOrder: (id: string, reason: string) => call<{ state: 'closed' | 'requested' | 'closing' }>('POST', `/orders/${id}/close`, { reason }),
+  finishClose: (id: string) => call<void>('POST', `/orders/${id}/close/finish`),
   decideClose: (id: string, approve: boolean, note: string | null) => call<void>('POST', `/orders/${id}/close/decide`, { approve, note }),
   reviewPricing: (id: string, reason: string) => call<void>('POST', `/orders/${id}/pricing-review`, { reason }),
   weighBatch: (id: string, weightKg: string) => call<void>('POST', `/sheet-batches/${id}/weight`, { weightKg }),

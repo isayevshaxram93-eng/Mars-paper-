@@ -196,6 +196,22 @@ export interface CutterView {
   groups: Array<{ productId: string; formatId: string; label: string; format: string; units: UnitChip[]; orders: CutterOrderLine[] }>;
   /** Позиции, по которым этот резчик должен ввести вес и количество готовых листов (Л-5). */
   facts: Array<CutterOrderLine & { orderId: string; recheck: boolean; previous: { kg: string; sheets: number } | null }>;
+  /**
+   * Целый рулон клиента с резкой при отмене или «Закрыть по факту» (docs/27): резчик подтверждает каждый рулон —
+   * «не трогал» или остаток. Листы по позиции сдаются раньше (factDone).
+   */
+  rollReports: Array<{
+    orderId: string;
+    lineId: string;
+    orderNumber: string;
+    clientName: string;
+    sheet: string;
+    stop: 'cancel' | 'close';
+    factDone: boolean;
+    actualSheets: number;
+    actualKg: string | null;
+    units: Array<{ id: string; number: string; weightKg: string }>;
+  }>;
   /** Целые рулоны, проданные одному клиенту с резкой (решение 5): режется весь рулон, оплата — 100 % веса. */
-  rollCuts: Array<{ orderId: string; lineId: string; orderNumber: string; urgent: boolean; clientName: string; sheet: string; units: Array<{ number: string; weightKg: string }> }>;
+  rollCuts: Array<{ orderId: string; lineId: string; orderNumber: string; urgent: boolean; clientName: string; sheet: string; units: Array<{ number: string; weightKg: string }>; stop: 'cancel' | 'close' | null }>;
 }

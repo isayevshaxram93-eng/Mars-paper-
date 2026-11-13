@@ -33,7 +33,8 @@ const STEPS: OrderStatus[] = ['placed', 'in_workshop', 'ready', 'partially_issue
 export function StatusTrack({ status }: { status: OrderStatus }) {
   const { t } = useTranslation();
   const cancelled = status === 'cancelled' || status === 'cancelling';
-  const at = STEPS.indexOf(status === 'issued' ? 'closed' : status);
+  // «Закрывается» (docs/27) — ещё на шаге «Частично выдан».
+  const at = STEPS.indexOf(status === 'issued' ? 'closed' : status === 'closing' ? 'partially_issued' : status);
   return (
     <div className={`track${cancelled ? ' off' : ''}`}>
       <div className="track-bar" aria-hidden="true">

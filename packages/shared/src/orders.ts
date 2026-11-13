@@ -13,7 +13,7 @@ export type LineKind = (typeof LINE_KINDS)[number];
 /**
  * Статусы заказа (ТЗ 1.1, раздел 3.4, Предложено). «Закрыт» появляется вместе с оплатами (Шаг 8).
  */
-export const ORDER_STATUSES = ['placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'cancelling', 'cancelled'] as const;
+export const ORDER_STATUSES = ['placed', 'in_workshop', 'ready', 'partially_issued', 'issued', 'closed', 'closing', 'cancelling', 'cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 /** Согласование цены ниже порога (№57, Ц4-1). */
@@ -263,7 +263,8 @@ export interface OrderLineView {
   /** Нехватка бумаги по позиции (З6-4), кг; null — хватает. */
   shortageKg: string | null;
   /** Рулоны, которые резчики взяли под эту позицию (З6-3). */
-  cuts: Array<{ unitNumber: string; cutter: string | null; takenAt: string; returnedAt: string | null; usedKg: string | null; shareKg: string | null }>;
+  /** Резка рулонов; clientRoll — целый рулон клиента (время начала резки неизвестно, takenAt пусто; docs/27). */
+  cuts: Array<{ unitNumber: string; cutter: string | null; takenAt: string | null; returnedAt: string | null; usedKg: string | null; shareKg: string | null; clientRoll: boolean }>;
   state: 'open' | 'issued' | 'cancelled';
   issuedAt: string | null;
 }
@@ -300,10 +301,12 @@ export interface OrderView {
   createdBy: string | null;
   cancelReason: string | null;
   /**
-   * Отмена после начала резки (docs/26): заказ «Отменяется», пока резчик не сдаст нарезанные листы
-   * и не введёт остатки рулонов. awaitingFact — позиции без сданных листов, openRolls — рулоны в резке.
+   * Отмена после начала резки (docs/26) и «Закрыть по факту» с резкой (docs/27): заказ ждёт резчика.
+   * awaitingFact — позиции без сданных листов, openRolls — рулоны в резке, awaitingRolls — позиции «рулон с резкой»,
+   * по которым резчик ещё не подтвердил каждый рулон («не трогал» или остаток).
    */
-  cancelling: { at: string; by: string | null; awaitingFact: string[]; openRolls: string[]; ready: boolean } | null;
+  cancelling: CutterWait | null;
+  closing: CutterWait | null;
   version: number;
   lines: OrderLineView[];
   events: OrderEventView[];
@@ -346,6 +349,8 @@ export interface OrderView {
     reviewPricing: boolean;
     /** Завершить отмену после сдачи листов и остатков (docs/26): ГМ и владелец. */
     finishCancel: boolean;
+    /** Завершить «Закрыть по факту» после ответа резчика (docs/27): ГМ и владелец. */
+    finishClose: boolean;
   };
 }
 
@@ -374,8 +379,8 @@ export interface OrdersAttention {
   rejected: number;
   /** ГМ: заказы прежнего правила +0,75 %, оставшиеся без пересчёта (ВР-16). */
   legacy: Array<{ orderId: string; number: string; clientName: string; status: string; total: number; reason: 'paid' | 'issued' | 'closed' }>;
-  /** ГМ: заказы «Отменяется» (docs/26); ready — резчик всё сдал, отмену можно завершить. */
-  cancelling: Array<{ orderId: string; number: string; clientName: string; ready: boolean }>;
+  /** ГМ: заказы «Отменяется» (docs/26) и «Закрывается» (docs/27); ready — резчик всё сдал, можно завершить. */
+  cancelling: Array<{ orderId: string; number: string; clientName: string; ready: boolean; kind: 'cancel' | 'close' }>;
 }
 
 /** Позиция «Передан в цех» для экрана резчика (З6-3). */
@@ -395,8 +400,35 @@ export interface CutterOrderLine {
   madeBefore: number;
   /** Сколько листов нужно нарезать сейчас: всего − готовые со склада − изготовленные раньше (не меньше 0). */
   toCut: number;
-  /** Заказ отменяется (docs/26): резать дальше не нужно, сдать фактически нарезанное и остаток рулона. */
+  /** Заказ отменяется или закрывается по факту (docs/26, docs/27): резать дальше не нужно, сдать нарезанное и остаток. */
   cancelling: boolean;
+  /** Что именно: отмена или «Закрыть по факту»; null — обычная работа. */
+  stop: 'cancel' | 'close' | null;
+}
+
+/** Чего ждём от резчика перед завершением отмены или закрытия (docs/26, docs/27). */
+export interface CutterWait {
+  at: string;
+  by: string | null;
+  awaitingFact: string[];
+  openRolls: string[];
+  awaitingRolls: string[];
+  /**
+   * Что резчик сдал по рулонам клиента (docs/27): каждый рулон — «не трогал» или остаток и расход; листы позиции;
+   * factReason — почему нет пригодных листов; reason — причина расхода, если бумага израсходована, а листов нет.
+   */
+  reports: Array<{
+    lineId: string;
+    units: Array<{ unit: string; untouched: boolean; before: string; remainder: string; used: string }>;
+    usedKg: string;
+    sheets: number;
+    kg: string;
+    factReason: string | null;
+    reason: string | null;
+    by: string | null;
+    at: string;
+  }>;
+  ready: boolean;
 }
 
 /** Сколько листов резчику нужно нарезать (замечание по Z-000006): только новая резка. */

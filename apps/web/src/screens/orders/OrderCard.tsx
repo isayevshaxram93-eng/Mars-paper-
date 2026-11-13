@@ -61,9 +61,9 @@ function FactPanel({ order, line }: { order: OrderView; line: OrderLineView }) {
   const st = line.factState;
   if (!st || st === 'ok') return null;
   // Заказ отменяется (docs/26): количество с клиентом не согласуется; ждём только сдачу листов резчиком.
-  const cancelling = order.status === 'cancelling';
-  if (cancelling && (st === 'none' || st === 'count_agree')) {
-    return order.cancelling?.awaitingFact.includes(line.id) ? <p className="muted small">{t('orders.cancelling.waitFact')}</p> : null;
+  const wait = order.cancelling ?? order.closing;
+  if (wait && (st === 'none' || st === 'count_agree')) {
+    return wait.awaitingFact.includes(line.id) ? <p className="muted small">{t('orders.cancelling.waitFact')}</p> : null;
   }
   if (st === 'none') return <p className="muted small">{t('orders.fact.waiting')}</p>;
   const made = (line.actualSheets ?? 0) + line.batchSheets;
@@ -147,6 +147,7 @@ function Measurements({ l }: { l: OrderLineView }) {
                   pct: (m.diffPercent ?? '0').replace('-', '−').replace('.', ','),
                   who: m.cutter ?? m.by ?? '',
                 })}
+            {m.kind !== 'confirm' && m.reason && <span> · {t('orders.meas.reason', { reason: m.reason })}</span>}
             {m.kind !== 'confirm' && m.within === false && <b className="warn-t"> · {t('orders.meas.outside')}</b>}
             {m.units.length > 0 && <span className="cl"> · {m.units.join(', ')}</span>}
             <span className="cl"> · {formatDateTime(m.at, i18n.language)}</span>
@@ -261,9 +262,11 @@ function LineRow({ order, l }: { order: OrderView; l: OrderLineView }) {
         <ul className="cuts">
           {l.cuts.map((c, i) => (
             <li key={i}>
-              {c.returnedAt
+              {c.clientRoll
+                ? t('orders.card.cutClient', { unit: c.unitNumber, used: fmtKg(c.usedKg!), cutter: c.cutter ?? '', date: formatDateTime(c.returnedAt!, i18n.language) })
+                : c.returnedAt
                 ? t('orders.card.cutDone', { unit: c.unitNumber, used: fmtKg(c.usedKg!), share: fmtKg(c.shareKg!), cutter: c.cutter ?? '' })
-                : t('orders.card.cutOpen', { unit: c.unitNumber, cutter: c.cutter ?? '', date: formatDateTime(c.takenAt, i18n.language) })}
+                : t('orders.card.cutOpen', { unit: c.unitNumber, cutter: c.cutter ?? '', date: formatDateTime(c.takenAt!, i18n.language) })}
             </li>
           ))}
         </ul>
@@ -291,7 +294,7 @@ function OrderMoneyBlock({ o }: { o: OrderView }) {
   // Отменяется (docs/26): выдачи не будет — без «выдача запрещена»; оплата вернётся на счёт клиента при завершении.
   const off = o.status === 'cancelled' || o.status === 'cancelling';
   if (off && m.paid === 0) return null;
-  const done = o.status === 'issued' || o.status === 'closed' || off;
+  const done = o.status === 'issued' || o.status === 'closed' || o.status === 'closing' || off;
   return (
     <Sec title={t('fin.orderTitle')}>
       <div className="money-tiles small">
@@ -430,6 +433,15 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
         : t('orders.ev.cancelled', { reason: d.reason });
     case 'cancel_started':
       return t('orders.ev.cancelStarted', { reason: d.reason });
+    case 'close_started':
+      return t('orders.ev.closeStarted', { reason: d.reason });
+    case 'rolls_reported':
+      return t('orders.ev.rollsReported', {
+        units: (d.units as Array<{ unit: string; untouched: boolean; remainder: string; used: string }>)
+          .map((u) => (u.untouched ? t('orders.ev.rollUntouched', { unit: u.unit }) : t('orders.ev.rollRemainder', { unit: u.unit, rem: fmtKg(u.remainder), used: fmtKg(u.used) })))
+          .join('; '),
+        used: fmtKg(String(d.usedKg)),
+      });
     case 'extended':
     case 'from_workshop':
     case 'to_workshop':
@@ -437,6 +449,71 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
     default:
       return e.type;
   }
+}
+
+/**
+ * Ожидание резчика при отмене (docs/26) или «Закрыть по факту» (docs/27): кто и когда начал, причина, чего ждём,
+ * кнопка завершения для ГМ и владельца.
+ */
+function CutterWaitBlock({
+  kind,
+  wait,
+  reason,
+  canFinish,
+  pending,
+  onFinish,
+}: {
+  kind: 'cancelling' | 'closing';
+  wait: NonNullable<OrderView['cancelling']>;
+  reason: string;
+  canFinish: boolean;
+  pending: boolean;
+  onFinish: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  return (
+    <Sec title={t(`orders.${kind}.title`)}>
+      <p>{t(`orders.${kind}.line`, { who: wait.by ?? '—', at: formatDateTime(wait.at, i18n.language), reason })}</p>
+      {wait.ready ? (
+        <p className="ok-note">
+          <Icon name="check" />
+          {t(`orders.${kind}.ready`)}
+        </p>
+      ) : (
+        <ul className="cl cancel-wait">
+          {wait.awaitingFact.length > 0 && <li>{t('orders.cancelling.waitFacts', { n: wait.awaitingFact.length })}</li>}
+          {wait.openRolls.length > 0 && <li>{t('orders.cancelling.waitRolls', { rolls: wait.openRolls.join(', ') })}</li>}
+          {wait.awaitingRolls.length > 0 && <li>{t('orders.cancelling.waitClientRolls', { n: wait.awaitingRolls.length })}</li>}
+        </ul>
+      )}
+      {wait.reports.map((r) => {
+        const wasted = r.sheets === 0 && Number(r.usedKg) > 0;
+        return (
+          <div key={r.lineId} className={wasted ? 'note warn-note' : 'note info'}>
+            <Icon name={wasted ? 'alert' : 'info'} />
+            <div>
+              <p>{t('orders.cancelling.report', { n: fmtSum(r.sheets), kg: fmtKg(r.kg), used: fmtKg(r.usedKg), who: r.by ?? '', at: formatDateTime(r.at, i18n.language) })}</p>
+              <ul className="cl cancel-wait">
+                {r.units.map((u) => (
+                  <li key={u.unit}>{u.untouched ? t('orders.ev.rollUntouched', { unit: u.unit }) : t('orders.ev.rollRemainder', { unit: u.unit, rem: fmtKg(u.remainder), used: fmtKg(u.used) })}</li>
+                ))}
+              </ul>
+              {r.factReason && <p className="cl">{t('orders.cancelling.factReason', { reason: r.factReason })}</p>}
+              {r.reason && <p className="cl">{t('orders.cancelling.wasteReason', { reason: r.reason })}</p>}
+            </div>
+          </div>
+        );
+      })}
+      <p className="muted small">{t(`orders.${kind}.lead`)}</p>
+      {canFinish && (
+        <div className="row-btns">
+          <button type="button" className="btn danger" disabled={pending} onClick={onFinish}>
+            {t(`orders.${kind}.finish`)}
+          </button>
+        </div>
+      )}
+    </Sec>
+  );
 }
 
 /**
@@ -456,6 +533,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
   const fromWorkshop = useOrderAction(id, () => api.fromWorkshop(id));
   const cancel = useOrderAction(id, (r: string) => api.cancelOrder(id, r), close);
   const finishCancel = useOrderAction(id, () => api.finishCancel(id));
+  const finishClose = useOrderAction(id, () => api.finishClose(id));
   const change = useOrderAction(id, (r: string) => api.requestChange(id, r), close);
   const decide = useOrderAction(id, (v: { approve: boolean; note: string | null }) => api.decidePrice(id, v.approve, v.note), close);
   const decideChange = useOrderAction(id, (v: 'return' | 'cancel' | 'reject') => api.decideChange(id, v, null));
@@ -464,7 +542,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
     id,
     async (r: string) => {
       const res = await api.closeOrder(id, r);
-      setCloseNote(res.state === 'requested' ? 'requested' : null);
+      setCloseNote(res.state === 'closed' ? null : res.state);
     },
     close,
   );
@@ -478,7 +556,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       </section>
     );
   }
-  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? finishCancel.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error ?? closeByFact.error ?? decideClose.error;
+  const err = toWorkshop.error ?? fromWorkshop.error ?? cancel.error ?? finishCancel.error ?? finishClose.error ?? change.error ?? decide.error ?? decideChange.error ?? extend.error ?? closeByFact.error ?? decideClose.error;
   const shortage = o.lines.some((l) => l.shortageKg);
   return (
     <section className="panel ocard" aria-labelledby="oc-title">
@@ -576,10 +654,10 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
             <ReasonLine label={t('mg.close.reason')} action={o.can.closeNeedsApproval ? t('mg.close.request') : t('mg.close.send')} pending={closeByFact.isPending} onSubmit={(r) => closeByFact.mutate(r)} onClose={close} />
           </>
         )}
-        {closeNote === 'requested' && (
+        {(closeNote === 'requested' || closeNote === 'closing') && (
           <p className="ok-note" role="status">
             <Icon name="check" />
-            {t('mg.close.requested')}
+            {t(closeNote === 'requested' ? 'mg.close.requested' : 'orders.closing.started')}
           </p>
         )}
         {mode === 'change' && (
@@ -625,29 +703,15 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
         </Sec>
       )}
 
-      {o.cancelling && (
-        <Sec title={t('orders.cancelling.title')}>
-          <p>{t('orders.cancelling.line', { who: o.cancelling.by ?? '—', at: formatDateTime(o.cancelling.at, i18n.language), reason: o.cancelReason ?? '' })}</p>
-          {o.cancelling.ready ? (
-            <p className="ok-note">
-              <Icon name="check" />
-              {t('orders.cancelling.ready')}
-            </p>
-          ) : (
-            <ul className="cl cancel-wait">
-              {o.cancelling.awaitingFact.length > 0 && <li>{t('orders.cancelling.waitFacts', { n: o.cancelling.awaitingFact.length })}</li>}
-              {o.cancelling.openRolls.length > 0 && <li>{t('orders.cancelling.waitRolls', { rolls: o.cancelling.openRolls.join(', ') })}</li>}
-            </ul>
-          )}
-          <p className="muted small">{t('orders.cancelling.lead')}</p>
-          {o.can.finishCancel && (
-            <div className="row-btns">
-              <button type="button" className="btn danger" disabled={finishCancel.isPending} onClick={() => finishCancel.mutate(undefined)}>
-                {t('orders.cancelling.finish')}
-              </button>
-            </div>
-          )}
-        </Sec>
+      {(o.cancelling ?? o.closing) && (
+        <CutterWaitBlock
+          kind={o.cancelling ? 'cancelling' : 'closing'}
+          wait={(o.cancelling ?? o.closing)!}
+          reason={(o.cancelling ? o.cancelReason : o.closeReason) ?? ''}
+          canFinish={o.cancelling ? o.can.finishCancel : o.can.finishClose}
+          pending={finishCancel.isPending || finishClose.isPending}
+          onFinish={() => (o.cancelling ? finishCancel.mutate(undefined) : finishClose.mutate(undefined))}
+        />
       )}
 
       <OrderMoneyBlock o={o} />
@@ -759,7 +823,7 @@ export function OrderCard({ id, onBack, onEdit, onRepeat }: { id: string; onBack
       <Sec title={t('orders.card.reserveTitle')}>
         {o.status === 'cancelled' || o.status === 'issued' || o.status === 'closed' ? (
           <p className="cl">{t('orders.card.noReserve')}</p>
-        ) : o.status === 'cancelling' ? (
+        ) : o.status === 'cancelling' || o.status === 'closing' ? (
           <p className="cl">{t('orders.cancelling.reserve')}</p>
         ) : o.reserveUntil ? (
           <p className={o.reserveExpired ? 'err' : 'cl'}>
