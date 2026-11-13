@@ -195,7 +195,7 @@ export interface CutterView {
   /** Форматы, по которым есть заказы «Передан в цех»: свободные рулоны и эти заказы. */
   groups: Array<{ productId: string; formatId: string; label: string; format: string; units: UnitChip[]; orders: CutterOrderLine[] }>;
   /** Позиции, по которым этот резчик должен ввести вес и количество готовых листов (Л-5). */
-  facts: Array<CutterOrderLine & { orderId: string; recheck: boolean; previous: { kg: string; sheets: number } | null; madeBefore: number; batchSheets: number }>;
+  facts: Array<CutterOrderLine & { orderId: string; recheck: boolean; previous: { kg: string; sheets: number } | null }>;
   /** Целые рулоны, проданные одному клиенту с резкой (решение 5): режется весь рулон, оплата — 100 % веса. */
   rollCuts: Array<{ orderId: string; lineId: string; orderNumber: string; urgent: boolean; clientName: string; sheet: string; units: Array<{ number: string; weightKg: string }> }>;
 }

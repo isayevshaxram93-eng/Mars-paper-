@@ -4,6 +4,7 @@ import {
   hasPermission,
   kgToTenths,
   reserveTenths,
+  sheetsToCut,
   tenthsToKg,
   type CorrectionView,
   type CutterView,
@@ -471,8 +472,8 @@ export class StockService {
     );
     // Заказы «Передан в цех», которые ждут резки (З6-3): срочные — вверху (№125).
     const { rows: waiting } = await this.pool.query(
-      `select l.id, l.product_id, l.format_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, o.number, o.urgent, c.name as client,
-              coalesce(r.weight_kg, 0) as reserved
+      `select l.id, l.product_id, l.format_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.batch_sheets, l.made_before, o.number, o.urgent, c.name as client,
+              coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
         where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status = 'in_workshop'
@@ -486,7 +487,8 @@ export class StockService {
     );
     const { rows: mineLines } = links.length
       ? await this.pool.query(
-          `select l.id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved
+          `select l.id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.batch_sheets, l.made_before, o.number, o.urgent, c.name as client,
+                  coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
              from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
              left join reservations r on r.id = l.reservation_id where l.id = any($1::uuid[])`,
           [links.map((l) => l.line_id)],
@@ -495,7 +497,7 @@ export class StockService {
     // Л-5: вес и количество листов вводит резчик, который резал позицию.
     const { rows: facts } = await this.pool.query(
       `select l.id, l.order_id, l.sheet_width_cm, l.sheet_length_cm, l.sheets, l.fact_state, l.actual_kg, l.actual_sheets, l.made_before, l.made_before_kg, l.batch_sheets,
-              o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved
+              o.number, o.urgent, c.name as client, coalesce(r.weight_kg, 0) as reserved, (select string_agg(b.number, ', ' order by b.number) from sheet_batches b where b.reserved_line_id = l.id) as batches
          from order_lines l join orders o on o.id = l.order_id join clients c on c.id = o.client_id
          left join reservations r on r.id = l.reservation_id
         where l.kind = 'sheets' and l.state = 'open' and l.fact_state in ('none', 'weight_recheck') and o.status in ('in_workshop', 'ready')
@@ -515,7 +517,21 @@ export class StockService {
       [rollCuts.map((l) => l.reservation_id)],
     );
     const cm = UNITS[ctx.user.locale].cm;
-    const toLine = (l: { id: string; sheet_width_cm: string; sheet_length_cm: string; sheets: number; number: string; urgent: boolean; client: string; reserved: string }) => ({
+    // Резчику — сколько нарезать сейчас, а не всё количество позиции: готовые листы со склада
+    // и изготовленное раньше показываются отдельно (замечание по Z-000006). Расчёты не меняются.
+    const toLine = (l: {
+      id: string;
+      sheet_width_cm: string;
+      sheet_length_cm: string;
+      sheets: number;
+      batch_sheets: number;
+      made_before: number;
+      batches: string | null;
+      number: string;
+      urgent: boolean;
+      client: string;
+      reserved: string;
+    }) => ({
       lineId: l.id,
       orderNumber: l.number,
       urgent: l.urgent,
@@ -523,6 +539,10 @@ export class StockService {
       sheet: `${Number(l.sheet_width_cm)}×${Number(l.sheet_length_cm)} ${cm}`,
       sheets: l.sheets,
       reservedKg: kg(String(l.reserved))!,
+      batchSheets: Number(l.batch_sheets),
+      batches: l.batches ?? null,
+      madeBefore: Number(l.made_before),
+      toCut: sheetsToCut(l.sheets, Number(l.batch_sheets), Number(l.made_before)),
     });
     // Резчик видит только свободные рулоны бумаги тех форматов, которые ждут резки —
     // «только при выборе рулона» (раздел 8 ТЗ).
@@ -553,8 +573,6 @@ export class StockService {
         recheck: l.fact_state === 'weight_recheck',
         // При повторной проверке — что ввёл резчик в прошлый раз (без изготовленного до дорезки).
         previous: l.actual_kg ? { kg: tenthsToKg(kgToTenths(l.actual_kg) - kgToTenths(l.made_before_kg ?? '0')), sheets: l.actual_sheets - l.made_before } : null,
-        madeBefore: l.made_before,
-        batchSheets: l.batch_sheets,
       })),
       rollCuts: rollCuts.map((l) => ({
         orderId: l.order_id,

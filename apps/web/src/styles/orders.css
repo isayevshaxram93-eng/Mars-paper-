@@ -360,6 +360,20 @@
 .cut-order .badge {
   justify-self: start;
 }
+/* Сколько нарезать — главное число для резчика (замечание по Z-000006). */
+.cut-qty {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+/* Из чего складывается количество заказа: всего, готовые со склада, нарезано раньше, нужно нарезать. */
+.cut-split {
+  display: grid;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
 .cut-for {
   display: grid;
   gap: 8px;

@@ -321,6 +321,10 @@ table.units-edit td:last-child {
   padding-right: 56px;
   text-align: right;
 }
+/* Место под единицу крупного поля: «шт.», «кг», по-узбекски «dona» (общее правило даёт 52px). */
+.big-in .inp:has(.u) input {
+  padding-right: 76px;
+}
 .big-in .u {
   font-size: 18px;
 }

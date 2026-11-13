@@ -8,17 +8,42 @@ import { Icon } from '../../icons';
 import { ErrorNote, LangSwitch } from '../../ui';
 import { fmtKg } from './StockTab';
 
-/** Заказ в списке резчика: номер, клиент, размер листа и количество (срочные — отметкой). */
+const num = (n: number) => new Intl.NumberFormat('ru-RU').format(n);
+
+/** «лист / листа / листов» — по-русски; по-узбекски слово не меняется (тексты w1, w2, w5). */
+function useSheetWord() {
+  const { t } = useTranslation();
+  return (n: number) => {
+    const d = n % 10;
+    const h = n % 100;
+    return t(d === 1 && h !== 11 ? 'cutter.qty.w1' : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'cutter.qty.w2' : 'cutter.qty.w5');
+  };
+}
+
+/**
+ * Заказ в списке резчика (замечание по Z-000006): крупно — сколько нарезать сейчас; ниже, если часть листов
+ * берётся со склада готовых или уже изготовлена раньше, — из чего складывается количество заказа.
+ */
 function OrderLineText({ l }: { l: CutterOrderLine }) {
   const { t } = useTranslation();
+  const word = useSheetWord();
+  const split = l.batchSheets > 0 || l.madeBefore > 0;
   return (
     <span className="cut-order">
       <b>{l.orderNumber}</b>
       {l.urgent && <span className="badge urgent"><i aria-hidden="true" />{t('orders.urgent')}</span>}
       <span className="muted small">
         {l.clientName} · {l.sheet}
-        {l.sheets > 0 && ` · ${t('orders.sheetsN', { count: l.sheets, n: new Intl.NumberFormat('ru-RU').format(l.sheets) })}`}
       </span>
+      <span className="cut-qty">{t('cutter.qty.toCut', { n: num(l.toCut), word: word(l.toCut) })}</span>
+      {split && (
+        <span className="cut-split muted small">
+          <span>{t('cutter.qty.total', { n: num(l.sheets) })}</span>
+          {l.batchSheets > 0 && <span>{t('cutter.qty.fromStock', { n: num(l.batchSheets), batches: l.batches ?? '' })}</span>}
+          {l.madeBefore > 0 && <span>{t('cutter.qty.madeBefore', { n: num(l.madeBefore) })}</span>}
+          <span>{t('cutter.qty.need', { n: num(l.toCut) })}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -207,13 +232,18 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
   const qc = useQueryClient();
   const [n, setN] = useState('');
   const [w, setW] = useState('');
+  // Предупреждение до сохранения, если количество отличается от «нарезать» (сохранить всё равно можно:
+  // допуск ±100 листов и согласование с клиентом не меняются — Л-6).
+  const [confirmDiff, setConfirmDiff] = useState(false);
   const sheets = /^\d{1,8}$/.test(n.trim()) && Number(n) > 0 ? Number(n) : null;
   const kg = parseKg(w);
+  const diff = sheets !== null && line.toCut > 0 ? sheets - line.toCut : 0;
   const save = useMutation({
     mutationFn: () => api.reportFact(line.orderId, line.lineId, w.trim(), sheets!),
     onSuccess: async (r) => {
       setN('');
       setW('');
+      setConfirmDiff(false);
       onSaved(t(`cutter.fact.result.${r.state}`, { number: line.orderNumber, diff: r.diffKg.replace('.', ',').replace('-', '−'), pct: r.percent.replace('.', ',').replace('-', '−') }));
       await qc.invalidateQueries({ queryKey: ['cutter'] });
     },
@@ -223,7 +253,12 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
       className="cut-step"
       onSubmit={(e) => {
         e.preventDefault();
-        if (sheets && kg) save.mutate();
+        if (!sheets || !kg) return;
+        if (diff !== 0 && !confirmDiff) {
+          setConfirmDiff(true);
+          return;
+        }
+        save.mutate();
       }}
       noValidate
     >
@@ -231,8 +266,7 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
         <div className="lbl">{roll ? t('cutter.fact.rollTitle') : t('cutter.fact.title')}</div>
         <OrderLineText l={line} />
         {roll && <p className="muted small">{t('cutter.fact.rollUnits', { units: roll.units.map((u) => `${u.number} (${fmtKg(u.weightKg)} ${t('stock.kg')})`).join(', ') })}</p>}
-        {line.batchSheets > 0 && <p className="muted small">{t('cutter.fact.fromStock', { n: new Intl.NumberFormat('ru-RU').format(line.batchSheets) })}</p>}
-        {line.madeBefore > 0 && <p className="muted small">{t('cutter.fact.recut', { n: new Intl.NumberFormat('ru-RU').format(line.madeBefore) })}</p>}
+        {line.madeBefore > 0 && <p className="muted small">{t('cutter.fact.recut', { n: num(line.madeBefore) })}</p>}
         {line.recheck && line.previous && (
           <p className="warn">
             <Icon name="alert" />
@@ -242,9 +276,18 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
       </div>
       <div className="grid2">
         <div className="fld big-in">
-          <label htmlFor={`fn-${line.lineId}`}>{t('cutter.fact.sheets')}</label>
+          <label htmlFor={`fn-${line.lineId}`}>{line.toCut > 0 ? t('cutter.fact.sheetsNeed', { n: num(line.toCut) }) : t('cutter.fact.sheets')}</label>
           <div className="inp">
-            <input id={`fn-${line.lineId}`} inputMode="numeric" autoComplete="off" value={n} onChange={(e) => setN(e.target.value)} />
+            <input
+              id={`fn-${line.lineId}`}
+              inputMode="numeric"
+              autoComplete="off"
+              value={n}
+              onChange={(e) => {
+                setN(e.target.value);
+                setConfirmDiff(false);
+              }}
+            />
             <span className="u">{t('cutter.fact.pcs')}</span>
           </div>
         </div>
@@ -256,10 +299,21 @@ function FactForm({ line, onSaved, roll }: { line: CutterView['facts'][number]; 
           </div>
         </div>
       </div>
+      {confirmDiff && diff !== 0 && (
+        <p className="warn" role="alert">
+          <Icon name="alert" />
+          {t(diff > 0 ? 'cutter.qty.more' : 'cutter.qty.less', { need: num(line.toCut), got: num(sheets!), diff: num(Math.abs(diff)) })}
+        </p>
+      )}
       <ErrorNote error={save.error} />
       <button type="submit" className="btn primary xl" disabled={!sheets || !kg || save.isPending}>
-        {t('cutter.fact.save')}
+        {confirmDiff && diff !== 0 ? t('cutter.qty.saveAnyway') : t('cutter.fact.save')}
       </button>
+      {confirmDiff && diff !== 0 && (
+        <button type="button" className="btn quiet xl" onClick={() => setConfirmDiff(false)}>
+          {t('cutter.qty.fix')}
+        </button>
+      )}
     </form>
   );
 }
@@ -310,7 +364,7 @@ export function CutterScreen({ me, onProfile }: { me: Me; onProfile: () => void 
               <FactForm
                 key={r.lineId}
                 roll={r}
-                line={{ ...r, sheets: 0, reservedKg: '0', recheck: false, previous: null, madeBefore: 0, batchSheets: 0 }}
+                line={{ ...r, sheets: 0, reservedKg: '0', recheck: false, previous: null, madeBefore: 0, batchSheets: 0, batches: null, toCut: 0 }}
                 onSaved={setSaved}
               />
             ))}

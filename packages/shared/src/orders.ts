@@ -376,6 +376,19 @@ export interface CutterOrderLine {
   urgent: boolean;
   clientName: string;
   sheet: string;
+  /** Всего листов в позиции заказа (вместе с готовыми со склада). */
   sheets: number;
   reservedKg: string;
+  /** Готовые листы со склада для этой позиции (партии целиком, Л-8) и номера партий. */
+  batchSheets: number;
+  batches: string | null;
+  /** Уже изготовлено резкой раньше (дорезка после согласования количества). */
+  madeBefore: number;
+  /** Сколько листов нужно нарезать сейчас: всего − готовые со склада − изготовленные раньше (не меньше 0). */
+  toCut: number;
+}
+
+/** Сколько листов резчику нужно нарезать (замечание по Z-000006): только новая резка. */
+export function sheetsToCut(sheets: number, batchSheets: number, madeBefore: number): number {
+  return Math.max(0, sheets - batchSheets - madeBefore);
 }

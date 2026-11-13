@@ -479,4 +479,91 @@ describe('финансы', () => {
     expect(v.lines[0]).toMatchObject({ factState: 'ok', actualSheets: 5000, billedSheets: 5000, sum: sheetSum(5000) });
     expect(v.status).toBe('ready');
   });
+
+  // ---------- Экран резчика: сколько нарезать (замечание по Z-000006) ----------
+
+  type CutLine = { lineId: string; sheets: number; batchSheets: number; batches: string | null; madeBefore: number; toCut: number };
+  const cutterLine = async (lineId: string, where: 'groups' | 'mine' | 'facts'): Promise<CutLine | undefined> => {
+    const view = (await cut().get('/api/stock/cutter').expect(200)).body;
+    const all: CutLine[] =
+      where === 'groups' ? view.groups.flatMap((x: { orders: CutLine[] }) => x.orders) : where === 'mine' ? view.mine.flatMap((x: { lines: CutLine[] }) => x.lines) : view.facts;
+    return all.find((l) => l.lineId === lineId);
+  };
+
+  it('смешанный заказ 500 = 150 готовых + 350 резки: резчик везде видит «нарезать 350»; сдал 350 — к оплате 500 без согласования', async () => {
+    const clientId = await newClient();
+    const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 15_000 }, SIZE);
+    const batch = await makeBatch(g, clientId, 150);
+    const [roll] = await inStock(g, ['400']);
+    const o = (await mgr().post('/api/orders').send({ clientId, lines: [{ ...sheetsLine(g, 500, SIZE, SIZE), batchIds: [batch] }] }).expect(201)).body.id;
+    let v = await order(o);
+    const lineId = v.lines[0].id as string;
+    // Резерв бумаги — только на 350 листов резки (не меняется): 350 × 0,23 = 80,5 кг
+    expect(v.lines[0]).toMatchObject({ batchSheets: 150, reservedKg: '80.5', sum: sheetSum(500) });
+    await mgr().post(`/api/orders/${o}/workshop`).expect(204);
+    // При выборе заказа и рулона
+    const pick = await cutterLine(lineId, 'groups');
+    expect(pick).toMatchObject({ sheets: 500, batchSheets: 150, madeBefore: 0, toCut: 350 });
+    expect(pick!.batches).toMatch(/^G-\d{6}$/);
+    await cut().post(`/api/stock/cutter/${roll}/take`).send({ lineIds: [lineId] }).expect(204);
+    // После взятия рулона и в форме сдачи листов
+    expect(await cutterLine(lineId, 'mine')).toMatchObject({ sheets: 500, batchSheets: 150, toCut: 350 });
+    expect(await cutterLine(lineId, 'facts')).toMatchObject({ sheets: 500, batchSheets: 150, toCut: 350 });
+    // Резчик вводит только новые листы: 350 → всего 500, к оплате заказанное, согласование не нужно
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '80.5', actualSheets: 350 }).expect(200);
+    v = await order(o);
+    // actualSheets — изготовлено резкой; к оплате — вместе с готовыми со склада
+    expect(v.lines[0]).toMatchObject({ factState: 'ok', actualSheets: 350, billedSheets: 500, sum: sheetSum(500) });
+    expect(v.status).toBe('ready');
+  });
+
+  it('резчик сдал 500 вместо 350 при партии 150: отклонение 150 больше допуска ±100 — согласование с клиентом, сумма не меняется (Л-6)', async () => {
+    const clientId = await newClient();
+    const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 15_000 }, SIZE);
+    const batch = await makeBatch(g, clientId, 150);
+    const [roll] = await inStock(g, ['400']);
+    const o = (await mgr().post('/api/orders').send({ clientId, lines: [{ ...sheetsLine(g, 500, SIZE, SIZE), batchIds: [batch] }] }).expect(201)).body.id;
+    const lineId = (await order(o)).lines[0].id as string;
+    await mgr().post(`/api/orders/${o}/workshop`).expect(204);
+    await cut().post(`/api/stock/cutter/${roll}/take`).send({ lineIds: [lineId] }).expect(204);
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '115.0', actualSheets: 500 }).expect(200);
+    const v = await order(o);
+    // 150 готовых + 500 нарезанных = 650 при заказанных 500
+    expect(v.lines[0]).toMatchObject({ factState: 'count_agree', actualSheets: 500, sum: sheetSum(500) });
+    expect(v.status).toBe('in_workshop');
+  });
+
+  it('допуск ±100 не изменился: партия 150, нарезать 350, сдано 420 → 570, в допуске — к оплате 570 без согласования (поэтому экран предупреждает резчика)', async () => {
+    const clientId = await newClient();
+    const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 15_000 }, SIZE);
+    const batch = await makeBatch(g, clientId, 150);
+    const [roll] = await inStock(g, ['400']);
+    const o = (await mgr().post('/api/orders').send({ clientId, lines: [{ ...sheetsLine(g, 500, SIZE, SIZE), batchIds: [batch] }] }).expect(201)).body.id;
+    const lineId = (await order(o)).lines[0].id as string;
+    await mgr().post(`/api/orders/${o}/workshop`).expect(204);
+    expect(await cutterLine(lineId, 'groups')).toMatchObject({ toCut: 350, batchSheets: 150 });
+    await cut().post(`/api/stock/cutter/${roll}/take`).send({ lineIds: [lineId] }).expect(204);
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '96.6', actualSheets: 420 }).expect(200);
+    expect((await order(o)).lines[0]).toMatchObject({ factState: 'ok', billedSheets: 570, sum: sheetSum(570) });
+  });
+
+  it('повторная сдача (дорезка): после 4 800 из 5 000 резчик видит «нарезать 200» и «уже нарезано 4 800»', async () => {
+    const clientId = await newClient();
+    const g = await pricedProduct(gm(), 'roll_paper', { basePrice: 15_000 }, SIZE);
+    const [r1, r2] = await inStock(g, ['1300', '400']);
+    const o = (await mgr().post('/api/orders').send({ clientId, lines: [sheetsLine(g, 5000, SIZE, SIZE)] }).expect(201)).body.id;
+    await mgr().post(`/api/orders/${o}/workshop`).expect(204);
+    const lineId = (await order(o)).lines[0].id as string;
+    // Обычный заказ без готовых листов: нарезать всё
+    expect(await cutterLine(lineId, 'groups')).toMatchObject({ sheets: 5000, batchSheets: 0, madeBefore: 0, toCut: 5000, batches: null });
+    await cut().post(`/api/stock/cutter/${r1}/take`).send({ lineIds: [lineId] }).expect(204);
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '1104', actualSheets: 4800 }).expect(200);
+    await cut().post(`/api/stock/cutter/${r1}/remainder`).send({ remainderKg: '190' }).expect(200);
+    await mgr().post(`/api/orders/${o}/lines/${lineId}/agree-count`).send({ accept: 'recut', note: 'Клиент ждёт ещё 200 листов' }).expect(204);
+    expect(await cutterLine(lineId, 'groups')).toMatchObject({ sheets: 5000, madeBefore: 4800, toCut: 200 });
+    await cut().post(`/api/stock/cutter/${r2}/take`).send({ lineIds: [lineId] }).expect(204);
+    expect(await cutterLine(lineId, 'facts')).toMatchObject({ madeBefore: 4800, toCut: 200 });
+    await cut().post(`/api/orders/${o}/lines/${lineId}/fact`).send({ actualKg: '46', actualSheets: 200 }).expect(200);
+    expect((await order(o)).lines[0]).toMatchObject({ factState: 'ok', actualSheets: 5000, billedSheets: 5000 });
+  });
 });
