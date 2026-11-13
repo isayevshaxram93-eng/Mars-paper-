@@ -1086,6 +1086,7 @@ export class OrdersService {
         kg: tenthsToKg(input.actualTenths),
         sheets: input.actualSheets,
         madeBefore: l.made_before || undefined,
+        reason: input.reason ?? undefined,
         batchSheets: l.batch_sheets || undefined,
         ordered: l.sheets,
         billedKg: payableSheetsKgText(raw),
@@ -1231,7 +1232,7 @@ export class OrdersService {
     // Целый рулон с резкой (ВР-6): факт — контроль; оплата — точный вес рулона × цена с резкой.
     const raw = sheetsWeightRaw(String(Number(l.sheet_width_cm)), String(Number(l.sheet_length_cm)), l.density_gsm, input.actualSheets);
     const dev = (await this.measure(tx, ctx, o.id, l.id, { kind: 'fact', sheets: input.actualSheets, actualTenths: input.actualTenths, raw, cutterId: ctx.user.id, reason: input.reason ?? null }))!;
-    const data = { line: l.id, roll: true, kg: tenthsToKg(input.actualTenths), sheets: input.actualSheets, exactKg: rawKgText(raw), diffKg: dev.diffKg, percent: dev.percent, state: 'ok', totalBefore: Number(o.total), total: t.total };
+    const data = { line: l.id, roll: true, kg: tenthsToKg(input.actualTenths), sheets: input.actualSheets, exactKg: rawKgText(raw), diffKg: dev.diffKg, percent: dev.percent, state: 'ok', totalBefore: Number(o.total), total: t.total, reason: input.reason ?? undefined };
     await this.event(tx, ctx, o.id, 'fact', data);
     await this.audit.write(tx, { actorId: ctx.user.id, action: 'order.fact_reported', objectType: 'order', objectId: o.id, newValues: data, ip });
     return { state: 'ok', diffKg: dev.diffKg, percent: dev.percent, billedKg: tenthsToKg(input.actualTenths) };

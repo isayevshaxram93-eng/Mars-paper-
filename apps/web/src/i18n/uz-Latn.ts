@@ -966,6 +966,8 @@ export const uzLatn: Messages = {
       closeStarted: '«Fakt boʻyicha yopish» boshlandi: {{reason}}. Kesuvchi kesishni toʻxtatadi va berilmagan pozitsiyalar boʻyicha maʼlumot topshiradi',
       rollsReported: 'Kesuvchi mijoz rulonlarini tasdiqladi: {{units}}. Sarf {{used}} kg',
       rollUntouched: '{{unit}} — tegmagan, ogʻirligi oʻzgarmadi',
+      rollsWaste: 'Yaroqli varaq yoʻq, sarf sababi: {{reason}}',
+      factNone: 'Kesuvchi topshirdi: yaroqli varaq yoʻq. Sabab: {{reason}}',
       rollRemainder: '{{unit}} — qoldiq {{rem}} kg, sarf {{used}} kg',
       extended: 'Zaxira muddati uzaytirildi',
       from_workshop: 'Buyurtma sexdan qaytarildi',

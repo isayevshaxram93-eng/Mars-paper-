@@ -374,6 +374,8 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
     case 'weighed':
       return t('orders.ev.weighed', { kg: fmtKg(String(d.actual)), before: s(d.totalBefore), total: s(d.total) });
     case 'fact':
+      // Нет пригодных листов (отмена или «Закрыть по факту», docs/26, docs/27): причина вместо «разрезан: 0 л.».
+      if (Number(d.sheets) === 0 && d.reason) return t('orders.ev.factNone', { reason: d.reason });
       if (d.roll) return t('orders.ev.factRoll', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)) });
       return t(d.recheck ? 'orders.ev.factRecheck' : 'orders.ev.fact', { kg: fmtKg(String(d.kg)), n: fmtSum(Number(d.sheets)), diff: fmtWeight(String(d.diffKg)).replace('-', '−'), before: s(d.totalBefore), total: s(d.total) });
     case 'weight_confirmed':
@@ -441,7 +443,7 @@ function eventText(e: OrderEventView, t: (k: string, o?: Record<string, unknown>
           .map((u) => (u.untouched ? t('orders.ev.rollUntouched', { unit: u.unit }) : t('orders.ev.rollRemainder', { unit: u.unit, rem: fmtKg(u.remainder), used: fmtKg(u.used) })))
           .join('; '),
         used: fmtKg(String(d.usedKg)),
-      });
+      }) + (d.reason ? '. ' + t('orders.ev.rollsWaste', { reason: d.reason }) : '');
     case 'extended':
     case 'from_workshop':
     case 'to_workshop':
