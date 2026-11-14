@@ -291,7 +291,8 @@
     border-top: 1px solid var(--rule);
     box-shadow: 0 -8px 24px rgb(28 27 27 / 0.08);
     z-index: 19;
-    padding: 8px 0;
+    /* Отступы от выреза экрана в горизонтальном положении (viewport-fit=cover, app.css). */
+    padding: 8px env(safe-area-inset-right, 0px) 8px env(safe-area-inset-left, 0px);
   }
   .bnav-sheet a {
     display: flex;
