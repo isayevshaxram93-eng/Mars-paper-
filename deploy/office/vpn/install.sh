@@ -2,10 +2,10 @@
 # VPN для работы из дома и с мобильного интернета (docs/30): WireGuard на офисном сервере (Ubuntu 24.04).
 # Сотрудник через VPN видит ТОЛЬКО сервер программы (не всю офисную сеть). База данных наружу не открывается.
 # Нужен входящий UDP-порт 51820 с публичного адреса офиса на сервер — при CGNAT провайдера не работает (docs/30, п. 6).
-#   sudo bash install.sh --endpoint <публичный IP или имя> --lan-ip <адрес сервера в офисе>
+#   sudo bash install.sh --endpoint <публичный IP или имя> --lan-ip <адрес сервера в офисе> [--allow-net <сети офиса через запятую>]
 set -euo pipefail
-ENDPOINT=""; LAN_IP=""; PORT=51820; NET=10.66.0; KEEP_IPV6=0
-while [ $# -gt 0 ]; do case "$1" in --endpoint) ENDPOINT="$2"; shift 2;; --lan-ip) LAN_IP="$2"; shift 2;; --port) PORT="$2"; shift 2;; --keep-ipv6) KEEP_IPV6=1; shift;; *) shift;; esac; done
+ENDPOINT=""; LAN_IP=""; PORT=51820; NET=10.66.0; KEEP_IPV6=0; ALLOW_NETS=""
+while [ $# -gt 0 ]; do case "$1" in --endpoint) ENDPOINT="$2"; shift 2;; --lan-ip) LAN_IP="$2"; shift 2;; --port) PORT="$2"; shift 2;; --keep-ipv6) KEEP_IPV6=1; shift;; --allow-net) ALLOW_NETS="$2"; shift 2;; *) shift;; esac; done
 [ -n "$ENDPOINT" ] && [ -n "$LAN_IP" ] || { echo "Укажите --endpoint и --lan-ip"; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "Нужны права root (sudo)"; exit 1; }
 [ -e /etc/wireguard/wg0.conf ] && { echo "/etc/wireguard/wg0.conf уже есть — не перезаписываю"; exit 1; }
@@ -27,41 +27,16 @@ NET=${NET}
 LAN_IP=${LAN_IP}
 ENV
 systemctl enable --now wg-quick@wg0
-# Межсетевой экран: VPN-порт открыт, SSH — только из сети офиса.
-# Два правила ufw для 80/443 ниже на программу НЕ действуют: Docker обходит ufw (стенд 14.11.2026). Источники
-# подключений к 80/443 ограничены только тем, откуда трафик доходит до LAN_IP, и правилами DOCKER-USER для VPN.
+# Межсетевой экран: VPN-порт открыт всем (без ключа доступа ответа нет), SSH — только из сети офиса.
 LAN_NET=$(ip -o -f inet addr show | awk -v ip="$LAN_IP" '$4 ~ "^"ip"/" {print $4}' | head -n1)
 ufw allow "${PORT}/udp" comment 'WireGuard Mars Paper'
-[ -n "$LAN_NET" ] && ufw allow from "$LAN_NET" to any port 443 proto tcp comment 'Mars Paper LAN'
-[ -n "$LAN_NET" ] && ufw allow from "$LAN_NET" to any port 80 proto tcp comment 'Mars Paper LAN'
 [ -n "$LAN_NET" ] && ufw allow from "$LAN_NET" to any port 22 proto tcp comment 'SSH LAN'
-ufw allow in on wg0 to any port 443 proto tcp comment 'Mars Paper VPN'
-ufw allow in on wg0 to any port 80 proto tcp comment 'Mars Paper VPN'
 ufw default deny routed
-# Ограничение «через VPN — только программа» должен обеспечивать СЕРВЕР, а не настройка на телефоне сотрудника
-# (проверены на стенде 14.11.2026, docs/31; на офисном сервере изоляцию сервера, контейнеров и сети офиса
-# проверить повторно — docs/30, п. 5):
-# AllowedIPs в файле клиента сотрудник может изменить, поэтому решают правила ниже.
-# Docker публикует порты 80/443 в обход обычных правил ufw (через FORWARD), поэтому правила ставятся в цепочку
-# DOCKER-USER, которую Docker проверяет первой: из wg0 разрешены только программа (LAN_IP:80/443) и ответы,
-# всё остальное (другие компьютеры офиса, роутеры, NAS, контейнер базы) отбрасывается и пишется в журнал.
-# Доступ из wg0 к самому серверу (SSH, NUT и др.) закрыт политикой ufw по умолчанию «deny incoming».
-if ! grep -q 'Mars Paper VPN: DOCKER-USER' /etc/ufw/after.rules; then
-  cat >> /etc/ufw/after.rules <<RULES
-
-# Mars Paper VPN: DOCKER-USER (docs/30, п. 5)
-*filter
-:DOCKER-USER - [0:0]
--A DOCKER-USER -i wg0 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
--A DOCKER-USER -i wg0 -p tcp -m conntrack --ctorigdst ${LAN_IP} --ctorigdstport 443 -j RETURN
--A DOCKER-USER -i wg0 -p tcp -m conntrack --ctorigdst ${LAN_IP} --ctorigdstport 80 -j RETURN
--A DOCKER-USER -i wg0 -m limit --limit 6/min -j LOG --log-prefix "mars-vpn-drop: "
--A DOCKER-USER -i wg0 -j DROP
-COMMIT
-RULES
-fi
 ufw --force enable
-ufw reload
+# Программа (80/443) — только из сетей офиса (--allow-net, по умолчанию сеть LAN_IP) и из VPN; из VPN — только
+# программа. Обычные правила ufw для 80/443 не действуют (Docker их обходит), поэтому — app-access.sh (DOCKER-USER).
+# Проверено на стенде 14.11.2026 (docs/31); на офисном сервере проверить повторно (docs/30, п. 5).
+bash "$(dirname "$0")/app-access.sh" --allow-net "${ALLOW_NETS:-$LAN_NET}"
 # IPv6: отключается (рекомендованная установка, проверено на стенде 14.11.2026; нужна перезагрузка).
 # --keep-ipv6 — НЕ ПРОВЕРЕН, в рекомендованную установку не входит (ipv6.sh).
 bash "$(dirname "$0")/ipv6.sh" $([ "$KEEP_IPV6" = 1 ] && echo --keep)
