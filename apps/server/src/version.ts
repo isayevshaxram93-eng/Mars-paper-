@@ -1,2 +1,2 @@
 // Версия программы показывается в проверке состояния и в интерфейсе.
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.0-rc1';
