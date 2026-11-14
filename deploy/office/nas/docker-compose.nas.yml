@@ -1,0 +1,34 @@
+# Хранилище копий Mars Paper на NAS (docs/30, п. 3). ТРЕБОВАНИЕ, проверяется до рабочего запуска.
+# Запуск на NAS (Synology Container Manager → Проект, или docker compose на любом Linux-NAS):
+#   1) папка /volume1/mars-restic (общая папка NAS, доступ к ней — только у администратора NAS);
+#   2) учётная запись для сервера: htpasswd -B -c /volume1/mars-restic/.htpasswd mars-backup
+#      (пароль — в RESTIC_REPOSITORY в deploy/.env сервера; это пароль ТОЛЬКО для записи копий);
+#   3) NAS_IP=<адрес NAS в офисе> docker compose -f docker-compose.nas.yml up -d   (или NAS_IP=... в файле .env рядом)
+#   4) Linux-NAS: sudo bash restrict-port.sh --allow <LAN_IP сервера Mars Paper>
+#      Synology: межсетевой экран DSM — разрешить 8000/tcp только с LAN_IP сервера; проверить с другого компьютера,
+#      что порт закрыт (Docker на многих системах обходит обычный межсетевой экран).
+#   5) с сервера: bash office/nas/check-append-only.sh
+#
+# --append-only   по HTTP можно только добавлять: удаление и перезапись файлов хранилища запрещены
+#                 (разрешено удалять лишь файлы блокировок). Поэтому сервер Mars Paper — даже взломанный —
+#                 не может удалить или испортить уже сохранённые копии.
+# --private-repos учётная запись mars-backup видит только свой каталог /mars-backup/...
+# Очистка старых копий идёт НЕ через rest-server, а прямо по папке на NAS (nas-retention.sh) —
+# её запускает только NAS по своему расписанию; у сервера на это нет ни прав, ни паролей NAS.
+services:
+  rest-server:
+    image: restic/rest-server:0.13.0
+    restart: unless-stopped
+    environment:
+      OPTIONS: "--append-only --private-repos --htpasswd-file /data/.htpasswd"
+    volumes:
+      - /volume1/mars-restic:/data
+    ports:
+      # Только IPv4-адрес NAS в офисе (NAS_IP), без IPv6 (найдено на стенде 14.11.2026: «8000:8000» открывал порт
+      # и на [::]). Опубликованный порт Docker ОБХОДИТ межсетевой экран ufw, поэтому источник ограничивается
+      # отдельно — restrict-port.sh (Linux-NAS: разрешён только адрес сервера Mars Paper). На Synology —
+      # межсетевой экран DSM; работает ли он для портов контейнеров — проверить на выбранной модели.
+      - "${NAS_IP:?укажите NAS_IP — адрес NAS в офисе}:8000:8000"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }

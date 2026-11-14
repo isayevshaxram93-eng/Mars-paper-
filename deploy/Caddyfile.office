@@ -1,0 +1,41 @@
+# Офисный сервер (docs/30): HTTPS без выхода в интернет. Сертификат выдаёт собственный центр сертификации Caddy,
+# его корневой сертификат (scripts/export-ca.sh) один раз устанавливается на компьютеры и телефоны сотрудников.
+# SITE_ADDRESS — постоянный адрес сервера в офисе и, по желанию, имя: «192.168.110.50, mars.lan».
+{
+	local_certs
+	skip_install_trust
+	# Браузеры не передают имя сервера (SNI), когда открывают адрес вида https://192.168.110.50.
+	# Без этой строки Caddy не знает, какой сертификат выдать, и обрывает соединение (TLS alert internal error) —
+	# найдено при проверке на стенде 14.11.2026.
+	default_sni {$LAN_IP}
+}
+
+{$SITE_ADDRESS} {
+	tls internal
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy app:3000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

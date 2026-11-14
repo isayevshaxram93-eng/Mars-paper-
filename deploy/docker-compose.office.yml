@@ -1,0 +1,35 @@
+# Офисный сервер Mars Paper (docs/30) — дополнение к docker-compose.yml, облачный вариант не меняется.
+# Подключается строкой в deploy/.env:  COMPOSE_FILE=docker-compose.yml:docker-compose.office.yml
+# Отличия от облака:
+#  - HTTPS без интернета: сертификат выдаёт собственный центр сертификации Caddy (tls internal);
+#    корневой сертификат один раз ставится на компьютеры и телефоны (scripts/export-ca.sh);
+#  - порты 80/443 слушаются только на адресе LAN_IP. Это ограничивает АДРЕС ПРОСЛУШИВАНИЯ, а не источники подключений:
+#    подключиться может любой, чей трафик доходит до LAN_IP (сеть офиса; из VPN — по правилам DOCKER-USER, install.sh).
+#    Правила ufw на эти порты не действуют (Docker их обходит, проверено на стенде 14.11.2026). Из интернета — только
+#    если роутер пробрасывает порты (не предусмотрено; на офисном роутере не проверено). Извне работа — через VPN;
+#  - копии — на отдельное устройство в офисе (NAS с restic rest-server), не в облако.
+services:
+  web:
+    ports: !override
+      - "${LAN_IP}:80:80"
+      - "${LAN_IP}:443:443"
+    volumes:
+      - ./Caddyfile.office:/etc/caddy/Caddyfile:ro
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      LAN_IP: ${LAN_IP}
+      ACME_EMAIL: ""
+
+  backup:
+    environment:
+      # Например: rest:http://mars-backup:ПАРОЛЬ@192.168.110.20:8000/mars-backup  (restic rest-server на NAS;
+      # путь = имя пользователя из-за --private-repos)
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY}
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      # NAS в режиме «только добавление» (--append-only): сервер не может удалить копии, даже если его взломают.
+      # Срок хранения тогда применяется на самом NAS (docs/30), а не отсюда.
+      FORGET_FROM_SERVER: ${FORGET_FROM_SERVER:-false}
+      EXTRA_BACKUP_PATHS: /data/caddy
+    volumes:
+      - caddy_data:/data/caddy:ro

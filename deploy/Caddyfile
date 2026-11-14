@@ -1,0 +1,36 @@
+# Mars Paper: HTTPS (сертификат Let's Encrypt выдаётся и продлевается автоматически), интерфейс и /api.
+# SITE_ADDRESS и ACME_EMAIL — из deploy/.env. Для проверки без домена: SITE_ADDRESS=:80 (только HTTP, без cookie Secure).
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Сервер программы — только внутри сети контейнеров, снаружи недоступен.
+	handle /api/* {
+		reverse_proxy app:3000
+	}
+
+	# Интерфейс: собранные файлы; любые пути приложения — index.html (адреса вида /#/orders).
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

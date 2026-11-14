@@ -1,0 +1,15 @@
+# Сборка образов (deploy/Dockerfile): в образ не попадают зависимости с компьютера разработки,
+# данные, секреты, переносные инструменты Windows и результаты сборки — всё собирается заново.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.data
+.tools
+.env
+.env.*
+!.env.example
+deploy/.env
+prototype
+*.log
+.impeccable
