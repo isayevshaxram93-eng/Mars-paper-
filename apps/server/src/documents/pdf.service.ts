@@ -82,6 +82,7 @@ export class PdfService {
             '--disable-extensions',
             '--allow-file-access-from-files',
             '--no-pdf-header-footer',
+            ...(this.env.PDF_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
             `--user-data-dir=${join(dir, 'profile')}`,
             `--print-to-pdf=${out}`,
             pathToFileURL(page).href,

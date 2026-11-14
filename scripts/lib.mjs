@@ -21,6 +21,8 @@ export function pgBin(name) {
 /** Читает .env (простые строки КЛЮЧ=значение). */
 export function readEnv() {
   if (!existsSync(ENV_FILE)) {
+    // На сервере (контейнер, deploy/) файла .env нет: настройки приходят из окружения.
+    if (process.env.DATABASE_URL && process.env.PG_ADMIN_USER) return { ...process.env };
     throw new Error('Нет файла .env. Сначала выполните «npm run setup».');
   }
   const env = {};
@@ -39,7 +41,8 @@ export function randomSecret(bytes = 24) {
 export function adminPgEnv(env) {
   return {
     ...process.env,
-    PGHOST: '127.0.0.1',
+    // На сервере база — отдельный контейнер (PG_HOST=db); на компьютере разработки — 127.0.0.1.
+    PGHOST: env.PG_HOST || '127.0.0.1',
     PGPORT: env.PG_PORT,
     PGUSER: env.PG_ADMIN_USER,
     PGPASSWORD: env.PG_ADMIN_PASSWORD,
