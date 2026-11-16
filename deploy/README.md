@@ -1,6 +1,6 @@
 # deploy/ — рабочее размещение Mars Paper
 
-**Выбран офисный сервер** ([docs/30](../docs/30_Офисный_сервер.md), предварительный план): bash scripts/gen-env.sh --office, затем те же команды ниже. VPN: deploy/office/vpn, ИБП: deploy/office/ups, хранилище копий на NAS (append-only, доступ только с сервера — restrict-port.sh) и проверка: deploy/office/nas, IPv6 по умолчанию отключается (office/vpn/ipv6.sh), доступ к программе — только сети офиса и VPN (office/vpn/app-access.sh), сертификат на устройства: bash scripts/export-ca.sh. Облачный вариант (docs/28) сохранён.
+**Выбран офисный сервер** ([docs/30](../docs/30_Офисный_сервер.md), предварительный план): bash scripts/gen-env.sh --office, затем те же команды ниже. VPN: deploy/office/vpn, ИБП: deploy/office/ups, хранилище копий на NAS (append-only, доступ только с сервера — restrict-port.sh) и проверка: deploy/office/nas, IPv6 по умолчанию отключается (office/vpn/ipv6.sh), доступ к программе — обязательный отдельный шаг, только доверенные сети офиса, VPN добавляется отдельно (office/access/app-access.sh; гостевой Wi-Fi — отдельная изолированная сеть, docs/30, п. 4), сертификат на устройства: bash scripts/export-ca.sh. Облачный вариант (docs/28) сохранён.
 
 Подробно: [docs/28](../docs/28_Облачное_размещение.md) (схема, копии, обновление, откат) и [docs/29](../docs/29_Инструкция_владельца_сервер.md) (для владельца).
 
