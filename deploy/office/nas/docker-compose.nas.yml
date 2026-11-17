@@ -17,7 +17,7 @@
 # её запускает только NAS по своему расписанию; у сервера на это нет ни прав, ни паролей NAS.
 services:
   rest-server:
-    image: restic/rest-server:0.13.0
+    image: restic/rest-server:0.13.0@sha256:8668c235a932745585fef5cabbab9eccb501035f90138085a6e74963dcd1a71f
     restart: unless-stopped
     environment:
       OPTIONS: "--append-only --private-repos --htpasswd-file /data/.htpasswd"

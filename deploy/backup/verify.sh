@@ -17,16 +17,14 @@ cleanup() { dropdb --if-exists "$TARGET" >/dev/null 2>&1 || true; rm -rf "$TMP";
 trap cleanup EXIT
 fail() { log "ОШИБКА: $1"; result FAILED "$1"; ping /fail; exit 1; }
 
-rm -rf "$TMP" && mkdir -p "$TMP"
-TAG="${1:-direct}"
-restic restore latest --tag "$TAG" --host mars-paper --target "$TMP" >/dev/null 2>&1 \
-  || restic restore latest --host mars-paper --target "$TMP" >/dev/null \
-  || fail "не удалось скачать копию из хранилища"
-FILE=$(find "$TMP" -name '*.dump' | sort | tail -n 1)
-[ -n "$FILE" ] || fail "в копии нет файла .dump"
-if [ -f "$FILE.sha256" ]; then
-  (cd "$(dirname "$FILE")" && sha256sum -c "$(basename "$FILE").sha256" >/dev/null) || fail "контрольная сумма не совпала"
-fi
+# verify.sh [direct|app] [id снимка]. Без id — «последняя» копия; выбор проверяет snapshots.sh (Д16): если из-за
+# сбоя часов «последняя» неоднозначна, проверка не выполняется и считается неудачной — до выбора снимка по id.
+TAG="${1:-direct}"; SNAP="${2:-latest}"
+if [ "$SNAP" = latest ] && [ "$(restic snapshots --json --host mars-paper --tag "$TAG" 2>/dev/null | jq length 2>/dev/null)" = 0 ]; then TAG=""; fi
+rc=0; snapshots.sh fetch "$SNAP" "$TMP" ${TAG:+--tag "$TAG"} || rc=$?
+[ "$rc" = 3 ] && fail "«последняя» копия неоднозначна (часы сервера сбивались) — проверка по id: verify.sh ${TAG:-direct} <id>"
+[ "$rc" = 0 ] || fail "не удалось скачать или проверить копию из хранилища"
+FILE=$(cat "$TMP/SELECTED")
 createdb -O "$DB_APP_USER" -T template0 "$TARGET" || fail "createdb"
 pg_restore --no-owner --role "$DB_APP_USER" --exit-on-error --single-transaction -d "$TARGET" "$FILE" || fail "pg_restore"
 TABLES=$(psql -At -d "$TARGET" -c "select count(*) from information_schema.tables where table_schema = 'public'")
