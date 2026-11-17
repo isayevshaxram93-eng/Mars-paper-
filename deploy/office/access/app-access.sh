@@ -8,6 +8,7 @@
 #   sudo bash app-access.sh --remove-vpn   убрать разрешение VPN (сам VPN не трогается)
 #   sudo bash app-access.sh                применить заново сохранённые настройки (например, после смены LAN_IP в deploy/.env)
 #   sudo bash app-access.sh --status       показать настройки и действующие правила
+#   … --check                              только проверить параметры (сети, LAN_IP, защиту SSH), ничего не менять
 #
 # Адрес программы (LAN_IP) берётся из deploy/.env — тот же, на котором слушает веб-служба. Настройки сохраняются
 # в /etc/mars-paper/access.env.
@@ -37,6 +38,7 @@ while [ $# -gt 0 ]; do case "$1" in
   --add-vpn) VPN=1; shift;;
   --remove-vpn) VPN=0; shift;;
   --status) MODE=status; shift;;
+  --check) MODE=check; shift;;
   *) echo "Неизвестный параметр: $1"; exit 1;;
 esac; done
 
@@ -111,6 +113,10 @@ if [ -n "$SSH_CONN" ]; then
   fi
 fi
 
+if [ "$MODE" = check ]; then
+  echo "Проверка пройдена: LAN_IP=$LAN_IP, сети программы $ALLOW_NETS, SSH $SSH_NETS, VPN=$VPN. Ничего не изменено."; exit 0
+fi
+
 # --- Применение ---
 mkdir -p /etc/mars-paper
 printf 'ALLOW_NETS=%s\nSSH_NETS=%s\nVPN=%s\n' "$ALLOW_NETS" "$SSH_NETS" "$VPN" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
@@ -156,9 +162,13 @@ awk '
   echo "# END Mars Paper"
 } > "$RULES"
 rm -f "$RULES.tmp"
+# Старый русский комментарий блока IPv6 (v0.1.0-rc1, office/vpn/ipv6.sh) — заменяется на ASCII, правила блока те же.
+if [ -f /etc/ufw/after6.rules ] && grep -q '^# Mars Paper VPN: DOCKER-USER v6 ' /etc/ufw/after6.rules; then
+  sed -i 's|^# Mars Paper VPN: DOCKER-USER v6 .*|# Mars Paper VPN: DOCKER-USER v6 (docs/30, section 5): nothing from VPN to containers or network over IPv6|' /etc/ufw/after6.rules
+fi
 if NA=$(grep -lP '[^\x00-\x7F]' /etc/ufw/*.rules 2>/dev/null) && [ -n "$NA" ]; then
-  echo "ВНИМАНИЕ: в файлах ufw есть не-ASCII символы ($NA): команды «ufw default …» будут падать. Уберите их"
-  echo "(старый комментарий IPv6 исправляет повторный запуск office/vpn/ipv6.sh)."
+  echo "ВНИМАНИЕ: в файлах ufw есть не-ASCII символы ($NA): команды «ufw default …» будут падать."
+  echo "Сценарий заменяет только свои комментарии; остальные строки уберите вручную: grep -nP '[^\\x00-\\x7F]' $NA"
 fi
 
 cat > /usr/local/sbin/mars-docker-user.sh <<'SCRIPT'

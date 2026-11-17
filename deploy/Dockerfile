@@ -1,10 +1,15 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Рабочая сборка Mars Paper (docs/28). Контекст сборки — корень репозитория:
 #   docker compose -f deploy/docker-compose.yml build
 # Цели: app — сервер программы (Node.js, без сервера разработки), web — Caddy с собранным интерфейсом и HTTPS.
 
-ARG NODE_IMAGE=node:24-alpine
-ARG CADDY_IMAGE=caddy:2-alpine
+# Основа закреплена по дайджесту — именно та, из которой собрана и проверена версия-кандидат (стенд, 14.11.2026):
+#   node:24-alpine   → Node.js 24.22.3, Alpine 3.24.4;  caddy:2-alpine → Caddy 2.11.9.
+# Тег в строке — только для чтения: Docker берёт образ по дайджесту. Порядок обновления основы — docs/30, п. 9.
+# Пакеты Alpine (chromium, postgresql17-client) по дайджесту не закрепляются: при новой сборке они могут быть новее.
+# Поэтому проверенные образы целиком входят в комплект установки (scripts/images.sh), сборка — запасной путь.
+ARG NODE_IMAGE=node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+ARG CADDY_IMAGE=caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 # ---------- Сборка: зависимости по package-lock.json, затем shared → server → web ----------
 FROM ${NODE_IMAGE} AS build

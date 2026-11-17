@@ -28,7 +28,8 @@ x-app-env: &app-env
 
 services:
   db:
-    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    # PostgreSQL 17.12, закреплён по дайджесту (тот же, что основа службы копий backup/Dockerfile).
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${PG_SUPERUSER}
@@ -121,6 +122,8 @@ services:
       WATCH_GRACE_S: ${WATCH_GRACE_S:-1800}
       WATCH_START_DELAY_S: ${WATCH_START_DELAY_S:-3600}
       WATCH_EVERY_S: ${WATCH_EVERY_S:-900}
+      # Допуск расхождения часов сервера с хранилищем и для снимков «из будущего» (backup/snapshots.sh, Д16), с.
+      CLOCK_TOLERANCE_S: ${CLOCK_TOLERANCE_S:-300}
       PING_URL: ${BACKUP_PING_URL:-}
       TZ: ${TZ:-Asia/Tashkent}
     volumes:
