@@ -1,0 +1,145 @@
+# Mars Paper — рабочее размещение на одном сервере (docs/28).
+# Запуск из папки deploy/:  docker compose up -d        (настройки и секреты — в deploy/.env, не в Git)
+# Службы: db (PostgreSQL, наружу не открыт), app (сервер программы), web (Caddy: HTTPS и интерфейс),
+#         backup (копии в отдельное хранилище S3 под контролем компании, срок хранения, проверка восстановления).
+name: mars-paper
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgres://${DB_APP_USER}:${DB_APP_PASSWORD}@db:5432/${DB_NAME}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  TRUST_PROXY: "true"
+  SESSION_IDLE_HOURS: ${SESSION_IDLE_HOURS:-12}
+  SESSION_MAX_DAYS: ${SESSION_MAX_DAYS:-7}
+  # Копии из экрана «Управление → Копии» и автоматические копии программы (каждые BACKUP_EVERY_HOURS часов).
+  BACKUP_EVERY_HOURS: ${BACKUP_EVERY_HOURS:-3}
+  PG_HOST: db
+  PG_PORT: "5432"
+  DB_NAME: ${DB_NAME}
+  DB_APP_USER: ${DB_APP_USER}
+  # Копию и проверку восстановления программа делает от имени своей роли (владелец базы, право CREATEDB),
+  # а не суперпользователя PostgreSQL.
+  PG_ADMIN_USER: ${DB_APP_USER}
+  PG_ADMIN_PASSWORD: ${DB_APP_PASSWORD}
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_SUPERUSER}
+      POSTGRES_PASSWORD: ${PG_SUPERUSER_PASSWORD}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      APP_DB: ${DB_NAME}
+      APP_USER: ${DB_APP_USER}
+      APP_PASSWORD: ${DB_APP_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [internal]
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  # Миграции — отдельной командой при первом запуске и обновлении (scripts/first-run.sh, scripts/update.sh).
+  migrate:
+    image: mars-paper-app:${APP_VERSION:-local}
+    profiles: ["ops"]
+    command: ["node", "apps/server/dist/db/migrate.js"]
+    environment: *app-env
+    networks: [internal]
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+
+  app:
+    image: mars-paper-app:${APP_VERSION:-local}
+    build: { context: .., dockerfile: deploy/Dockerfile, target: app }
+    restart: unless-stopped
+    environment: *app-env
+    volumes:
+      - backups:/data/backups
+    networks: [internal]
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+
+  web:
+    image: mars-paper-web:${APP_VERSION:-local}
+    build: { context: .., dockerfile: deploy/Dockerfile, target: web }
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal, edge]
+    depends_on:
+      app: { condition: service_healthy }
+    logging: *logging
+
+  backup:
+    image: mars-paper-backup:${APP_VERSION:-local}
+    build: { context: ./backup }
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${PG_SUPERUSER}
+      PGPASSWORD: ${PG_SUPERUSER_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      DB_APP_USER: ${DB_APP_USER}
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+      DIRECT_DUMP_EVERY_HOURS: ${DIRECT_DUMP_EVERY_HOURS:-6}
+      APP_BACKUP_EVERY_HOURS: ${BACKUP_EVERY_HOURS:-3}
+      SYNC_EVERY_MINUTES: ${SYNC_EVERY_MINUTES:-60}
+      KEEP_HOURLY: ${KEEP_HOURLY:-48}
+      KEEP_DAILY: ${KEEP_DAILY:-35}
+      KEEP_WEEKLY: ${KEEP_WEEKLY:-16}
+      KEEP_MONTHLY: ${KEEP_MONTHLY:-24}
+      VERIFY_WEEKDAY: ${VERIFY_WEEKDAY:-0}
+      # Предел времени одной операции restic и пороги сторожа (backup/loop.sh); по умолчанию 30 мин / 30 мин / 1 ч / 15 мин.
+      RESTIC_TIMEOUT_S: ${RESTIC_TIMEOUT_S:-1800}
+      WATCH_GRACE_S: ${WATCH_GRACE_S:-1800}
+      WATCH_START_DELAY_S: ${WATCH_START_DELAY_S:-3600}
+      WATCH_EVERY_S: ${WATCH_EVERY_S:-900}
+      PING_URL: ${BACKUP_PING_URL:-}
+      TZ: ${TZ:-Asia/Tashkent}
+    volumes:
+      - backups:/data/backups:ro
+      - backup_state:/state
+    networks: [internal, edge]
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+
+volumes:
+  pgdata:
+  backups:
+  backup_state:
+  caddy_data:
+  caddy_config:
+
+networks:
+  # База и сервер программы — без выхода в интернет и без открытых портов.
+  internal:
+    internal: true
+  edge: {}
