@@ -1,6 +1,6 @@
 {
   "name": "@mars/shared",
-  "version": "0.1.0",
+  "version": "0.1.0-rc2",
   "private": true,
   "description": "Общие для сервера и интерфейса справочники: роли, языки.",
   "main": "dist/index.js",

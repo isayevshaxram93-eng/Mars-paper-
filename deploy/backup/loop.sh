@@ -26,7 +26,9 @@ STUCK_S=$(( ${RESTIC_TIMEOUT_S:-1800} + GRACE ))  # основной цикл н
 #   - последняя успешная независимая копия (direct) старше 2 × DIRECT_DUMP_EVERY_HOURS + 30 мин.
 # Тревога пишется в /state/ALERT (видна в scripts/status.sh) и, если задан PING_URL, отправляется
 # не чаще раза в час. Когда всё восстановилось — /state/ALERT удаляется.
-#   - основной цикл не отмечался дольше RESTIC_TIMEOUT_S + GRACE (зависание шага).
+#   - основной цикл не отмечался дольше RESTIC_TIMEOUT_S + GRACE (зависание шага);
+#   - часы сервера расходятся с хранилищем (NAS) больше CLOCK_TOLERANCE_S или в хранилище есть снимки «из будущего»
+#     (snapshots.sh clock, Д16): «последняя» копия неоднозначна, восстанавливать по id.
 # Сторож работает ОТДЕЛЬНЫМ процессом: зависший шаг копирования его не останавливает (найдено на стенде
 # 14.11.2026 — при выключенном NAS restic повторял попытки, и сторож внутри того же цикла молчал).
 # Если остановлен весь контейнер или сервер — это ловит только внешняя проверка (PING_URL) или просмотр status.sh.
@@ -45,6 +47,7 @@ watch() {
   [ "$(ok_age sync)" -gt $(( 2 * SYNC_S + GRACE )) ] && msg="$msg; нет успешной отправки в хранилище: $(cat "$STATE/last-sync.txt" 2>/dev/null || echo 'ни разу')"
   [ $(( now - $(last loop) )) -gt "$STUCK_S" ] && msg="$msg; служба копий не завершает шаг дольше $(( STUCK_S / 60 )) мин"
   [ "$(ok_age direct)" -gt $(( 2 * DIRECT_S + GRACE )) ] && msg="$msg; нет успешной независимой копии: $(cat "$STATE/last-direct.txt" 2>/dev/null || echo 'ни разу')"
+  c=$(snapshots.sh clock 2>/dev/null) || { [ $? = 1 ] && msg="$msg; часы: ${c#* ПРОБЛЕМА }"; }
   if [ -n "$msg" ]; then
     echo "$(date +%Y-%m-%dT%H:%M:%S%z) ТРЕВОГА${msg}" > "$STATE/ALERT"
     echo "[$(date)] backup watch: ТРЕВОГА${msg}"
@@ -62,6 +65,10 @@ mark loop
 ( sleep "$DELAY"; while true; do watch; sleep "$EVERY"; done ) &
 while true; do
   now=$(date +%s); mark loop
+  # Часы переведены назад (отметка шага «из будущего»): шаг выполняется сразу, а не ждёт, пока часы догонят (Д16).
+  for s in direct sync; do
+    [ $(( now - $(last $s) )) -lt -"${CLOCK_TOLERANCE_S:-300}" ] && { echo "[$(date)] часы сервера переведены назад: прошлый шаг $s отмечен $(date -d "@$(last $s)")"; echo 0 > "$STATE/at-$s"; }
+  done
   if [ $(( now - $(last direct) )) -ge "$DIRECT_S" ]; then backup.sh direct; mark direct; fi
   if [ $(( now - $(last sync) )) -ge "$SYNC_S" ]; then backup.sh sync; mark sync; fi
   today=$(date +%Y-%m-%d)

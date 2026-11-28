@@ -13,13 +13,15 @@ MODE=off; [ "${1:-}" = "--keep" ] && MODE=keep
 if ! grep -q 'Mars Paper VPN: DOCKER-USER v6' /etc/ufw/after6.rules; then
   cat >> /etc/ufw/after6.rules <<'RULES'
 
-# Mars Paper VPN: DOCKER-USER v6 (docs/30, п. 5): по IPv6 из VPN в контейнеры и в сеть — ничего.
+# Mars Paper VPN: DOCKER-USER v6 (docs/30, section 5): nothing from VPN to containers or network over IPv6
 *filter
 :DOCKER-USER - [0:0]
 -A DOCKER-USER -i wg0 -j DROP
 COMMIT
 RULES
 fi
+# Только ASCII в after6.rules: «ufw default …» падает на кириллице (стенд 16.11.2026); старый комментарий заменяется.
+sed -i 's|^# Mars Paper VPN: DOCKER-USER v6 .*|# Mars Paper VPN: DOCKER-USER v6 (docs/30, section 5): nothing from VPN to containers or network over IPv6|' /etc/ufw/after6.rules
 
 GRUBCFG=/etc/default/grub.d/60-mars-ipv6.cfg
 if [ "$MODE" = off ]; then
